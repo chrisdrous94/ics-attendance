@@ -35,21 +35,23 @@
  * ============================================================
  */
 
-var SHEET_ID    = '1uryQqA5WvUPwargh_luUcn_Uo3Lzo9yNS76c4S-VSbw';             // ← paste sheet ID here (or leave blank if bound)
+var SHEET_ID = ''; // Bound spreadsheet, or enter ID here
 var SHEET_NAME  = 'Attendance';   // ← punch log tab name, exact match
 var STAFF_SHEET = 'Staff';       // ← roster tab name, exact match (column A = names)
-var ADMIN_PIN   = '2789';         // ← dashboard / settings PIN
+var ADMIN_PIN = PropertiesService.getScriptProperties().getProperty('ADMIN_PIN');
 
 // Sheet columns:
 // A Timestamp | B Date | C Guard | D Staff Name | E Action | F Time | G Signature
 
 // ---------------------------------------------------------- sheet access
+var executionSpreadsheet;
 function getSpreadsheet() {
+  if(executionSpreadsheet) return executionSpreadsheet;
   var ss = SHEET_ID
     ? SpreadsheetApp.openById(SHEET_ID)
     : SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) throw new Error('Spreadsheet not found — paste your SHEET_ID at the top of Code.gs');
-  return ss;
+  return executionSpreadsheet=ss;
 }
 
 function getSheet() {
@@ -75,13 +77,22 @@ function doPost(e) {
     var p      = req.parameters || [];
 
     switch (fn) {
-      case 'getKioskData':    out = getKioskData();                       break;
-      case 'syncPunches':     out = syncPunches(p[0]);                    break;
-      case 'getPunchesByDate':out = getPunchesByDate(p[0]);               break;
-      case 'verifyPin':       out = { ok: p[0] === ADMIN_PIN };           break;
+      case 'getKioskData':    requireAdmin(p[0]); out = getKioskData();                       break;
+      case 'syncPunches':     requireAdmin(p[1]); out = v7Mutation(function(){return appendPunches(p[0]);});                    break;
+      case 'getPunchesByDate':requireAdmin(p[1]); out = getPunchesByDate(p[0]);               break;
+      case 'stationCode': out = stationCode(p[0],p[1]); break;
+      case 'beginScan': out=beginScan(p[0],p[1]); break;
+      case 'quickLogin': out=quickLogin(p[0],p[1]); break;
+      
+      case 'listEmployees': requireAdmin(p[0]); out={ok:true,staff:employees().map(x=>({id:x.id,name:x.name,department:x.department,active:x.active,hasPin:!!x.hash}))}; break;
+      case 'saveEmployee': requireAdmin(p[0]); out=saveEmployee(p[1]); break;
+      case 'employeeLogout': out = employeeLogout(p[0]); break;
+      case 'employeeStatus': out = employeeStatus(p[0],p[1]); break;
+      case 'employeePunch': out = employeePunch(p[0],p[1],p[2],p[3]); break;
+      case 'verifyPin':       out = { ok: adminOK(p[0]) };           break;
       case 'getDashboard':    out = getDashboard(p[0], p[1]);             break;
-      case 'updatePunchTime': out = updatePunchTime(p[0], p[1], p[2]);    break;
-      case 'deletePunch':     out = deletePunch(p[0], p[1]);              break;
+      case 'updatePunchTime': requireAdmin(p[0]); out = v7Mutation(function(){return updatePunchTime(p[0], p[1], p[2]);});    break;
+      case 'deletePunch':     requireAdmin(p[0]); out = v7Mutation(function(){return deletePunch(p[0], p[1]);});              break;
       case 'saveSettings':    out = saveSettings(p[0], p[1]);             break;
       default:                out = { ok: false, error: 'Unknown function: ' + fn };
     }
@@ -95,29 +106,13 @@ function doPost(e) {
 function doGet(e) {
   var action = (e && e.parameter && e.parameter.action) || '';
   try {
-    if (action === 'debug') {
-      var sheet = getSheet();
-      var staffSheet = getStaffSheet();
-      var kiosk = getKioskData();
-      return jsonOut({
-        ok: true,
-        sheetIdConfigured: !!SHEET_ID,
-        tabName: SHEET_NAME,
-        tabFound: true,
-        totalRows: sheet.getLastRow(),
-        staffTabName: STAFF_SHEET,
-        staffTabRows: staffSheet.getLastRow(),
-        staffCount: kiosk.staff.length,
-        staffSample: kiosk.staff.slice(0, 5),
-        settings: kiosk.settings
-      });
-    }
+    if (action === 'debug') return jsonOut({ok:true});
     // Default: serve the kiosk web app itself (index.html must be an
     // HTML file in this Apps Script project named "index").
     return HtmlService.createHtmlOutputFromFile('index')
       .setTitle('ICAN Attendance')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
-      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+      ;
   } catch (err) {
     return jsonOut({ ok: false, error: String(err) });
   }
@@ -145,7 +140,7 @@ function getSettings() {
 }
 
 function saveSettings(pin, settings) {
-  if (pin !== ADMIN_PIN) return { ok: false, error: 'Invalid PIN' };
+  if (!adminOK(pin)) return { ok: false, error: 'Invalid PIN' };
   var clean = {};
   for (var k in DEFAULT_SETTINGS) {
     if (settings && settings[k] != null && settings[k] !== '') clean[k] = String(settings[k]);
@@ -157,7 +152,7 @@ function saveSettings(pin, settings) {
 // ---------------------------------------------------------- kiosk data
 // Reads names from column A of the STAFF_SHEET roster tab, skipping the
 // header row, blank rows, and bold section-header rows (e.g. "Administration").
-function getKioskData() {
+function legacyKioskData() {
   var sheet = getStaffSheet();
   var last  = sheet.getLastRow();
   var staff = [];
@@ -178,22 +173,22 @@ function getKioskData() {
 
 // ---------------------------------------------------------- write punches
 function syncPunches(punches) {
-  if (!Array.isArray(punches) || punches.length === 0) return { ok: true, added: 0 };
-  var sheet = getSheet();
-  var rows = punches.map(function (p) {
-    return [
-      p.timestamp ? new Date(p.timestamp) : new Date(),
-      p.date  || dateKey(new Date()),
-      p.guard || 'KIOSK',
-      String(p.name || ''),
-      p.action === 'Out' ? 'Out' : 'In',
-      String(p.time || timeKey(new Date())),
-      ''
-    ];
+  var lock=LockService.getScriptLock(); lock.waitLock(20000);
+  try { return appendPunches(punches); } finally { lock.releaseLock(); }
+}
+function appendPunches(punches) {
+  if (!Array.isArray(punches) || punches.length>500) throw Error('Invalid batch');
+  var sheet=getSheet(), last=sheet.getLastRow();
+  var ids=new Set(last>1?sheet.getRange(2,8,last-1,1).getValues().flat().map(String):[]);
+  var roster=new Set(getKioskData().staff), rows=[];
+  punches.forEach(function(p){
+    if (!p.id || !/^[a-zA-Z0-9-]{16,100}$/.test(p.id) || !roster.has(p.name) || !['In','Out'].includes(p.action) || !Number.isFinite(p.timestamp)) throw Error('Invalid attendance record');
+    if(ids.has(p.id)) return; ids.add(p.id);
+    var d=new Date(p.timestamp);
+    rows.push([d, dateKey(d), p.guard==='QR'?'QR':'MANUAL',p.name,p.action,timeKey(d),'',p.id]);
   });
-  // single batched write — faster and atomic
-  sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, 7).setValues(rows);
-  return { ok: true, added: rows.length };
+  if(rows.length) sheet.getRange(last+1,1,rows.length,8).setValues(rows);
+  return {ok:true,added:rows.length};
 }
 
 // ---------------------------------------------------------- read punches
@@ -217,7 +212,7 @@ function getPunchesByDate(dateStr) {
 }
 
 function getDashboard(pin, dateStr) {
-  if (pin !== ADMIN_PIN) return { ok: false, error: 'Invalid PIN' };
+  if (!adminOK(pin)) return { ok: false, error: 'Invalid PIN' };
   var res = getPunchesByDate(dateStr);
   res.settings = getSettings();
   res.staff = getKioskData().staff;
@@ -239,7 +234,7 @@ function punchFromRow(row, rowNumber) {
 
 // ---------------------------------------------------------- edit / delete
 function updatePunchTime(pin, rowNumber, newTime) {
-  if (pin !== ADMIN_PIN) return { ok: false, error: 'Invalid PIN' };
+  if (!adminOK(pin)) return { ok: false, error: 'Invalid PIN' };
   if (!/^\d{1,2}:\d{2}(:\d{2})?$/.test(String(newTime))) {
     return { ok: false, error: 'Time must look like 08:30' };
   }
@@ -253,7 +248,7 @@ function updatePunchTime(pin, rowNumber, newTime) {
 }
 
 function deletePunch(pin, rowNumber) {
-  if (pin !== ADMIN_PIN) return { ok: false, error: 'Invalid PIN' };
+  if (!adminOK(pin)) return { ok: false, error: 'Invalid PIN' };
   var sheet = getSheet();
   var r = Number(rowNumber);
   if (!r || r < 2 || r > sheet.getLastRow()) return { ok: false, error: 'Row not found' };
@@ -282,6 +277,112 @@ function normTime(v) {
   return s;
 }
 
-function dateKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-function timeKey(d) { return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
+function dateKey(d) { return Utilities.formatDate(d,'Asia/Nicosia','yyyy-MM-dd'); }
+function timeKey(d) { return Utilities.formatDate(d,'Asia/Nicosia','HH:mm:ss'); }
 function pad(n) { return ('0' + n).slice(-2); }
+// V5: run setupV5 from editor after setting ADMIN_PIN and QR_SECRET in Script Properties.
+function adminOK(pin){ return !!ADMIN_PIN && typeof pin==='string' && pin===ADMIN_PIN; }
+function requireAdmin(pin){ if(!adminOK(pin)) throw Error('Invalid PIN'); }
+var executionSecret;
+function secret(){ if(executionSecret)return executionSecret; var s=PropertiesService.getScriptProperties().getProperty('QR_SECRET'); if(!s || s.length<32) throw Error('Server not configured'); return executionSecret=s; }
+function sign(s){ return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(s,secret())).replace(/=+$/,''); }
+function setupV5(){
+  secret(); if(!ADMIN_PIN || ADMIN_PIN.length<12) throw Error('Set a strong ADMIN_PIN (12+ characters)');
+  var ss=getSpreadsheet(), sh=ss.getSheetByName('Credentials')||ss.insertSheet('Credentials');
+  if(!sh.getLastRow()) sh.appendRow(['Staff name','Access code hash','Active']);
+  if(getSheet().getRange(1,8).getValue() && getSheet().getRange(1,8).getValue()!=='Event ID') throw Error('Column H already in use');
+  getSheet().getRange(1,8).setValue('Event ID');
+}
+// Editor only: enter a roster name, run issueEmployeeCode, distribute code privately.
+function issueEmployeeCode(){
+  var name='REPLACE WITH EXACT STAFF NAME';
+  if(!getKioskData().staff.includes(name)) throw Error('Unknown staff name');
+  var sh=getSpreadsheet().getSheetByName('Credentials'), code=Utilities.getUuid()+Utilities.getUuid();
+  var rows=sh.getDataRange().getValues();
+  for(var i=1;i<rows.length;i++) if(rows[i][0]===name) sh.getRange(i+1,3).setValue(false);
+  sh.appendRow([name,sign('employee:'+code),true]); Logger.log(code);
+}
+function stationCode(pin,station){
+  requireAdmin(pin); if(station!=='reception') throw Error('Unknown station');
+  var expires=(Math.floor(Date.now()/30000)+1)*30000, payload=station+'.'+expires;
+  return {ok:true,token:payload+'.'+sign(payload),expires:expires,now:Date.now()};
+}
+function checkQR(token){
+  var a=String(token||'').split('.'), exp=Number(a[1]);
+  if(a.length!==3||a[0]!=='reception'||!Number.isFinite(exp)||exp+15000<=Date.now()||exp>Date.now()+30000||sign(a[0]+'.'+a[1])!==a[2]) throw Error('QR expired or invalid. Scan again.');
+}
+
+function empSheet(){var s=getSpreadsheet().getSheetByName('EmployeesV52');if(!s)throw Error('Run setupV52');return s;}
+function employeesRaw(){return empSheet().getDataRange().getValues().slice(1).map((r,i)=>({row:i+2,id:String(r[0]),name:String(r[1]),department:String(r[2]),active:r[3]===true,hash:String(r[4]),version:String(r[5]),fails:Number(r[6])||0,until:Number(r[7])||0}));}
+function setupV52(){setupV5();var ss=getSpreadsheet(),sh=ss.getSheetByName('EmployeesV52')||ss.insertSheet('EmployeesV52');if(!sh.getLastRow()){sh.appendRow(['ID','Name','Department','Active','PIN hash','Credential version','Failures','Locked until']);legacyKioskData().staff.forEach(n=>sh.appendRow([Utilities.getUuid(),n,'',true,'',Utilities.getUuid(),0,0]));}var se=ss.getSheetByName('PinSessions')||ss.insertSheet('PinSessions');if(!se.getLastRow())se.appendRow(['Hash','Employee ID','Version','Expires']);}
+function getKioskData(){return {ok:true,staff:employees().filter(x=>x.active).map(x=>x.name).sort(),settings:getSettings()};}
+function saveEmployee(v){var lock=LockService.getScriptLock();lock.waitLock(20000);try{var all=employeesRaw(),old=all.find(x=>x.id===v.id),name=String(v.name||'').trim(),dept=String(v.department||'').trim(),pin=String(v.pin||'');if(v.id&&!old)throw Error('Employee not found');if(!name||name.length>120||dept.length>120||/^[=+@-]/.test(name)||/^[=+@-]/.test(dept))throw Error('Invalid name or department');if(all.some(x=>x.id!==v.id&&x.name.toLowerCase()===name.toLowerCase()))throw Error('Name already exists');if(pin&&!/^\d{4}$/.test(pin))throw Error('Enter exactly four digits');if(pin&&all.some(x=>x.id!==v.id&&x.hash===sign('pin:'+x.id+':'+pin)))throw Error('PIN already assigned. Choose another.');var id=old?old.id:Utilities.getUuid(),hash=pin?sign('pin:'+id+':'+pin):old?old.hash:'',version=(!old||pin||!v.active||v.revoke)?Utilities.getUuid():old.version;var sh=empSheet();v7Dirty();CacheService.getScriptCache().remove("v7-roster");if(old&&old.name!==name){var a=getSheet(),last=a.getLastRow();if(last>1){var range=a.getRange(2,4,last-1,1),vals=range.getValues();vals.forEach(r=>{if(r[0]===old.name)r[0]=name;});range.setValues(vals);}}var row=[id,name,dept,v.active===true,hash,version,pin?0:old?old.fails:0,pin?0:old?old.until:0];if(old)sh.getRange(old.row,1,1,8).setValues([row]);else sh.appendRow(row);SpreadsheetApp.flush();v7Rebuild();return {ok:true};}finally{lock.releaseLock();}}
+function pinLogin(id,pin,qr){checkQR(qr);var lock=LockService.getScriptLock();lock.waitLock(20000);try{var e=employees().find(x=>x.id===id&&x.active&&x.hash);if(!e)throw Error('Invalid employee or PIN');if(e.until>Date.now())throw Error('Too many attempts. Try again in 15 minutes.');if(!/^\d{4}$/.test(String(pin))||sign('pin:'+id+':'+pin)!==e.hash){var n=e.until?1:e.fails+1;empSheet().getRange(e.row,7,1,2).setValues([[n,n>=5?Date.now()+900000:0]]);throw Error('Invalid employee or PIN');}empSheet().getRange(e.row,7,1,2).setValues([[0,0]]);var token=Utilities.getUuid()+Utilities.getUuid();getSpreadsheet().getSheetByName('PinSessions').appendRow([sign('session:'+token),id,e.version,Date.now()+7*86400000]);return {ok:true,session:token};}finally{lock.releaseLock();}}
+function employeeName(token){
+ if(typeof token!=='string'||!token||token.length>150)throw Error('Session expired');
+ var key='v7s:'+sign('session:'+token),cache=CacheService.getScriptCache(),raw=cache.get(key),r;
+ if(raw){r=JSON.parse(raw);}else{var sh=getSpreadsheet().getSheetByName('PinSessions'),last=sh.getLastRow();var cell=last>1?sh.getRange(2,1,last-1,1).createTextFinder(sign('session:'+token)).matchEntireCell(true).findNext():null;if(!cell)throw Error('Session expired');r=sh.getRange(cell.getRow(),1,1,4).getValues()[0];cache.put(key,JSON.stringify(r),600);}
+ if(Number(r[3])<=Date.now())throw Error('Session expired');
+ var e=employees().find(x=>x.id===r[1]&&x.active&&x.version===r[2]);if(!e)throw Error('Session revoked');return e.name;
+}
+function employeeLogout(token){var l=LockService.getScriptLock();l.waitLock(20000);try{CacheService.getScriptCache().remove("v7s:"+sign("session:"+token));var sh=getSpreadsheet().getSheetByName('PinSessions'),rows=sh.getDataRange().getValues();for(var i=rows.length-1;i>0;i--)if(rows[i][0]===sign('session:'+token))sh.deleteRow(i+1);return {ok:true};}finally{l.releaseLock();}}
+// One batched read, no conversion of unrelated employees' timestamps.
+function attendanceSnapshot(sheet,name,useId){
+ var last=sheet.getLastRow(), rows=last>1?sheet.getRange(2,1,last-1,8).getValues():[], today=dateKey(new Date()), state='Out', latest='', prior=null;
+ for(var i=rows.length-1;i>=0;i--){var r=rows[i];if(useId&&r[7]===useId)prior=r;
+ if(String(r[3]).trim()!==name||normDate(r[1])!==today)continue;
+ var t=normTime(r[5]);if(t>latest){latest=t;state=r[4];}}
+ return {state:state,prior:prior};
+}
+function lastState(name){return v7State(name).state;}
+// A short signed scan grant is independent of the rotating display.
+function beginScan(qr,session){var l=LockService.getScriptLock();l.waitLock(20000);try{return beginScanLocked(qr,session);}finally{l.releaseLock();}}
+function beginScanLocked(qr,session){
+ checkQR(qr); var exp=Date.now()+180000, payload='scan.'+exp+'.'+Utilities.getUuid();
+ var result={ok:true,grant:payload+'.'+sign(payload),expires:exp};
+ if(session){try{var name=employeeName(session);result.name=name;result.state=lastState(name);}catch(e){if(!/Session expired|Session revoked/.test(String(e)))throw e;}}
+ return result;
+}
+function checkGrant(grant){var a=String(grant||'').split('.'),exp=Number(a[1]);if(a.length!==4||a[0]!=='scan'||!Number.isFinite(exp)||exp<=Date.now()||exp>Date.now()+180000||sign(a.slice(0,3).join('.'))!==a[3])throw Error('Attendance window expired. Scan a new QR code.');}
+function employeeStatus(session,grant){var l=LockService.getScriptLock();l.waitLock(20000);try{checkGrant(grant);var name=employeeName(session);return {ok:true,name:name,state:lastState(name)};}finally{l.releaseLock();}}
+function employeePunch(session,grant,action,id){
+ checkGrant(grant);if(!['In','Out'].includes(action)||!/^[a-zA-Z0-9-]{16,100}$/.test(id))throw Error('Invalid attendance request');
+ var lock=LockService.getScriptLock();lock.waitLock(20000);
+ try{var name=employeeName(session),st=v7State(name),useId='scan-'+sign(grant+':'+name).replace(/_/g,'-'),old=st.recent.find(x=>x.id===useId);
+ if(old){if(old.action!==action)throw Error('Scan a new QR code for another action.');return {ok:true,time:old.time,action:action};}
+ if(st.state===action)throw Error('Already clocked '+action.toLowerCase());
+ var now=new Date(),time=timeKey(now),props=PropertiesService.getScriptProperties();v7Dirty();
+ getSheet().appendRow([now,dateKey(now),'QR',name,action,time,'',useId]);SpreadsheetApp.flush();
+ st.state=action;st.time=time;st.recent.push({id:useId,action:action,time:time,at:now.getTime()});
+ var update={'V7_DIRTY':'0'};update[v7Key(name)]=JSON.stringify(st);props.setProperties(update);return {ok:true,time:time,action:action};
+ }finally{lock.releaseLock();}
+}
+function quickLogin(pin,qr){
+ checkGrant(qr); if(typeof pin!=='string'||!/^\d{4}$/.test(pin))throw Error('Enter four digits');
+ var lock=LockService.getScriptLock();lock.waitLock(20000);
+ try{
+ var props=PropertiesService.getScriptProperties(), now=Date.now(), rate=JSON.parse(props.getProperty('QUICK_RATE')||'{"start":0,"count":0}');
+ if(now-rate.start>=900000)rate={start:now,count:0};
+ if(rate.count>=10)throw Error('Too many incorrect PIN attempts. Use reception or try later.');
+ var matches=employeesRaw().filter(e=>e.hash&&e.hash===sign('pin:'+e.id+':'+pin));
+ if(matches.length!==1||!matches[0].active){rate.count++;props.setProperty('QUICK_RATE',JSON.stringify(rate));throw Error('PIN not recognised. Ask reception if needed.');}
+ var e=matches[0];if(e.until>now)throw Error('PIN locked. Ask reception.');
+ var token=Utilities.getUuid()+Utilities.getUuid();
+ var sr=[sign("session:"+token),e.id,e.version,now+7*86400000];getSpreadsheet().getSheetByName("PinSessions").appendRow(sr);SpreadsheetApp.flush();CacheService.getScriptCache().put("v7s:"+sr[0],JSON.stringify(sr),600);
+ return {ok:true,session:token,name:e.name,state:lastState(e.name)};
+ }finally{lock.releaseLock();}
+}
+function setupV6(){setupV52();}
+function setupV61(){setupV52();}
+function setupV62(){setupV52();}
+
+// V7 durable daily state index; Attendance remains the authoritative journal.
+function employees(){var c=CacheService.getScriptCache(),raw=c.get('v7-roster');if(raw)return JSON.parse(raw);var all=employeesRaw(),str=JSON.stringify(all);if(str.length<90000)c.put('v7-roster',str,300);return all;}
+function v7Key(name){return 'V7_STATE_'+sign(name);}
+function v7Dirty(){PropertiesService.getScriptProperties().setProperty('V7_DIRTY','1');}
+function v7Rebuild(){var p=PropertiesService.getScriptProperties(),today=dateKey(new Date()),sh=getSheet(),last=sh.getLastRow(),rows=last>1?sh.getRange(2,1,last-1,8).getValues():[],states=Object.create(null),now=Date.now();
+ rows.forEach(function(r){if(normDate(r[1])!==today)return;var n=String(r[3]).trim();if(!n)return;var k=v7Key(n),t=normTime(r[5]),st=states[k]||(states[k]={date:today,state:'Out',time:'',recent:[]});if(t>=st.time){st.state=r[4];st.time=t;}if(String(r[7]).startsWith('scan-')){var at=r[0] instanceof Date?r[0].getTime():0;if(at>now-300000)st.recent.push({id:r[7],action:r[4],time:t,at:at});}});
+ var all=p.getProperties();Object.keys(all).filter(k=>k.startsWith('V7_STATE_')).forEach(k=>p.deleteProperty(k));var update={V7_DAY:today};Object.keys(states).forEach(k=>update[k]=JSON.stringify(states[k]));p.setProperties(update);p.setProperty('V7_DIRTY','0');}
+function v7State(name){var p=PropertiesService.getScriptProperties(),today=dateKey(new Date());if(p.getProperty('V7_DIRTY')!=='0'||p.getProperty('V7_DAY')!==today){v7Dirty();v7Rebuild();}var raw=p.getProperty(v7Key(name)),st=raw?JSON.parse(raw):{date:today,state:'Out',time:'',recent:[]};st.recent=st.recent.filter(x=>x.at>Date.now()-300000);return st;}
+function v7Mutation(fn){var l=LockService.getScriptLock();l.waitLock(20000);try{v7Dirty();var r=fn();SpreadsheetApp.flush();v7Rebuild();return r;}finally{l.releaseLock();}}
+function setupV7(){setupV52();var l=LockService.getScriptLock();l.waitLock(20000);try{v7Dirty();CacheService.getScriptCache().remove('v7-roster');v7Rebuild();}finally{l.releaseLock();}}

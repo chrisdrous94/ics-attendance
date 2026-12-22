@@ -1,0 +1,15 @@
+{
+  "id": "./",
+  "name": "ICAN Attendance",
+  "short_name": "ICAN",
+  "description": "ICAN staff attendance and authorised reception",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6faf9",
+  "theme_color": "#006b70",
+  "icons": [
+    {"src":"icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+    {"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}
+  ]
+}

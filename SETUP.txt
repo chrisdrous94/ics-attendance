@@ -1,0 +1,13 @@
+ICAN Attendance V8 — Material 3 Progressive Web App
+UPGRADE FROM V7
+1. Keep your existing V7 Code.gs deployment. The included Code.gs is V7 and is supplied as a reference/backup; if you are upgrading an earlier backend, follow V7 setup (backup, replace Code.gs, preserve SHEET_ID, run setupV7, deploy a new version).
+2. In index.html find DEFAULT_SCRIPT_URL and insert your existing working Apps Script /exec URL. If your deployed index.html already has a URL, copy that exact URL. No admin PIN or QR secret belongs in the frontend.
+3. Upload these seven frontend files to the SAME GitHub Pages directory: index.html, material.css, manifest.webmanifest, sw.js, offline.html, icon-192.png, icon-512.png. Do NOT upload Code.gs or SETUP.txt to the public site. Wait for GitHub Pages to publish. Refresh and test.
+4. Employees scan the rotating reception QR with their phone, enter their unique four-digit PIN if required, and confirm the suggested attendance action. Returning sessions remain valid for seven days unless revoked. The original 30-second rotating QR, 15-second transit grace and three-minute validated scan window remain.
+5. For installation: Android/desktop Chrome or Edge, use Install app / Add to Home screen from the browser menu (an install button appears where the browser offers it). iOS Safari: Share > Add to Home Screen. A scan may still open in the browser rather than installed app; sessions can be separate.
+6. Reception: open the root URL, expand Reception access, unlock with existing admin password. The manual kiosk and management area are only shown after server authentication. Use Lock before leaving the screen. Existing admin endpoints still require admin password.
+7. Test QR generation, initial login, returning scan, wait 60 seconds then confirm, repeat request, archive/revoke, manual attendance, admin lock and public access in private browser. Test both iOS and Android if used. Verify the actual Google Sheet row before rollout.
+NOTES
+- Network required for QR/attendance; service worker caches static assets only, never staff records, requests, sessions or QR links. An offline page makes failure explicit.
+- No Google login or new service required. The QR library is loaded only at reception from its existing CDN. No external font or logo requests.
+- V7 indexing retained; this upgrade improves browser load overhead, not Google Apps Script network time. No live backend benchmark. Admin editing/legacy offline manual queue and V7 index limitations remain; run setupV7 after direct edits to the underlying data sheets. Disable obsolete deployments as appropriate.
