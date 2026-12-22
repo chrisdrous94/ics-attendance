@@ -256,7 +256,7 @@ tr:last-child td{border-bottom:none}
 .snackbar.bad{background:var(--error);color:#fff}
 @media(min-width:900px){.snackbar{bottom:26px}}
 </style>
-</head>
+<meta name="referrer" content="no-referrer"><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><style>.v5panel{max-width:540px;margin:6vh auto;padding:32px;text-align:center;display:grid;gap:18px}.v5panel h1{font-size:30px;color:var(--primary)}.v5panel input{padding:14px;width:100%;margin:12px 0}.v5panel button{margin:8px}.v5panel #qrImage{background:white;padding:20px;min-height:320px;display:grid;place-items:center}.v5panel #qrImage img{max-width:100%}</style></head>
 <body>
 <div class="app">
   <header class="topbar">
@@ -370,7 +370,7 @@ tr:last-child td{border-bottom:none}
   <div class="dialog">
     <h3 id="pinTitle">Admin PIN</h3>
     <p id="pinWhy">Enter the PIN to open the dashboard.</p>
-    <input class="pin-input" id="pinInput" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="••••" aria-label="PIN">
+    <input class="pin-input" id="pinInput"  autocomplete="off" maxlength="128" type="password" placeholder="••••" aria-label="PIN">
     <div class="pin-err" id="pinErr"></div>
     <div class="btn-row">
       <button class="btn btn-tonal" id="pinCancel">Cancel</button>
@@ -406,7 +406,7 @@ tr:last-child td{border-bottom:none}
 
 // ---------- state ----------
 var db = null;
-var DEFAULT_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwjaPXIKwnHMWf-nby-opBbf9-_bDnbxNa3okI3_fweJw-6uMkDYTDZfxTSSx90E1Rq/exec';
+var DEFAULT_SCRIPT_URL = ''; // paste deployment URL here
 var scriptUrl = localStorage.getItem('ican_script_url') || DEFAULT_SCRIPT_URL;
 var adminPin  = sessionStorage.getItem('ican_pin') || '';   // kept only for this browser session
 var staffList = [];
@@ -524,7 +524,7 @@ function pushPending(){
   return dbAll('punches').then(function(all){
     var pending = all.filter(function(p){ return !p.syncedFlag || p.syncedFlag==='no'; });
     if(!pending.length){ isSyncing=false; refreshSyncPill(0); return; }
-    return api('syncPunches',[pending]).then(function(res){
+    return api('syncPunches',[pending,adminPin]).then(function(res){
       if(res && res.ok){
         var chain = Promise.resolve();
         pending.forEach(function(p){
@@ -544,7 +544,7 @@ function pushPending(){
 
 function pullToday(){
   if(!navigator.onLine || !scriptUrl) return Promise.resolve();
-  return api('getPunchesByDate',[todayKey()]).then(function(res){
+  return api('getPunchesByDate',[todayKey(),adminPin]).then(function(res){
     if(res && res.ok && Array.isArray(res.punches)){ serverPunches = res.punches; }
   });
 }
@@ -617,7 +617,7 @@ function punch(name, currentState){
     date: todayKey(), time: nowTime(),
     timestamp: Date.now(), guard:'KIOSK', syncedFlag:'no'
   };
-  dbPut('punches',rec).then(function(){
+  dbPut('punches',rec).then(function(saved){ if(!saved){snack('Could not save attendance','bad');return;}
     snack((action==='In'?'📍 ':'🚪 ')+name+' signed '+action.toLowerCase()+' · '+hhmm(rec.time), action==='In'?'good':'');
     $('search').value='';
     renderKiosk();
@@ -781,7 +781,7 @@ function saveUrl(){
   localStorage.setItem('ican_script_url', url);
   scriptUrl = url;
   showNote('connNote','info','Testing connection…');
-  api('getKioskData',[]).then(function(res){
+  api('getKioskData',[adminPin]).then(function(res){
     if(res && res.ok){
       staffList = res.staff||[];
       applySettings(res.settings);
@@ -823,9 +823,9 @@ function clearLocal(){
 
 // ---------- navigation ----------
 function setView(name){
-  if(name==='dashboard'){
+  if(name==='dashboard'||name==='settings'||name==='kiosk'){
     ensurePin('Enter the PIN to open the dashboard.').then(function(ok){
-      if(ok) reallySetView('dashboard');
+      if(ok){reallySetView(name);api('getKioskData',[adminPin]).then(function(r){if(r&&r.ok){staffList=r.staff;applySettings(r.settings);pullToday().then(renderKiosk);}});}
     });
     return;
   }
@@ -853,7 +853,7 @@ function boot(){
     // events — delegation (safe for names with quotes)
     $('staffGrid').addEventListener('click', function(e){
       var card = e.target.closest('.staff-card');
-      if(card) punch(card.getAttribute('data-name'), card.getAttribute('data-state'));
+      if(card && adminPin) punch(card.getAttribute('data-name'), card.getAttribute('data-state'));
     });
     $('search').addEventListener('input', renderKiosk);
     document.querySelectorAll('[data-nav]').forEach(function(b){
@@ -888,7 +888,7 @@ function boot(){
     // load data
     if(scriptUrl){
       refreshSyncPill();
-      api('getKioskData',[]).then(function(res){
+      api('getKioskData',[adminPin]).then(function(res){
         if(res && res.ok){
           staffList = res.staff||[];
           applySettings(res.settings);
@@ -907,7 +907,30 @@ function boot(){
     }
   });
 }
-document.addEventListener('DOMContentLoaded', boot);
+document.addEventListener('DOMContentLoaded', function(){
+  if(new URLSearchParams(location.search).has('qr')) { employeePage(); return; }
+  boot();
+  var btn=document.createElement('button'); btn.className='btn btn-filled'; btn.textContent='Rotating QR display'; btn.onclick=function(){ensurePin('Enter administrator password').then(function(ok){if(ok) stationPage();});};
+  document.querySelector('.clock-strip').after(btn);
+});
+async function callV5(fn,args){var r=await api(fn,args);if(!r||!r.ok)throw Error(r&&r.error||'Connection unavailable');return r;}
+function stationPage(){
+  document.querySelector('.app').style.display='none';
+  var panel=document.createElement('section');panel.className='v5panel';panel.innerHTML='<h1>ICAN Attendance</h1><p>Main reception</p><div id="qrImage"></div><h2>Scan to clock in or out</h2><p id="qrTimer" role="status">Connecting…</p><button class="btn btn-tonal" id="qrExit">Exit display</button>';document.body.append(panel);
+  var stopped=false,timer,refresh;
+  $('qrExit').onclick=function(){stopped=true;clearInterval(timer);clearTimeout(refresh);panel.remove();document.querySelector('.app').style.display='';};
+  async function rotate(){try{var r=await callV5('stationCode',[adminPin,'reception']);if(stopped)return;var u=new URL(location.href);u.search='';u.hash='';u.searchParams.set('qr',r.token);u.searchParams.set('backend',scriptUrl);$('qrImage').replaceChildren();new QRCode($('qrImage'),{text:u.href,width:280,height:280,correctLevel:QRCode.CorrectLevel.M});var end=performance.now()+Math.max(0,r.expires-r.now-500);clearInterval(timer);function tick(){var left=Math.max(0,Math.ceil((end-performance.now())/1000));$('qrTimer').textContent=left?'Refresh in '+left+' seconds':'Refreshing…';if(!left)$('qrImage').replaceChildren();}tick();timer=setInterval(tick,200);refresh=setTimeout(rotate,Math.max(250,end-performance.now()+600));}catch(e){if(stopped)return;$('qrImage').replaceChildren();$('qrTimer').textContent=e.message;refresh=setTimeout(rotate,3000);}}
+  rotate();
+}
+async function employeePage(){
+  document.querySelector('.app').style.display='none';var q=new URLSearchParams(location.search),qr=q.get('qr'),backend=q.get('backend');
+  if(/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(backend||'')) scriptUrl=backend;
+  var panel=document.createElement('section');panel.className='v5panel';panel.innerHTML='<h1>ICAN Staff Attendance</h1><p id="employeeMessage" role="status">Checking session…</p><div id="employeeControls"></div>';document.body.append(panel);
+  var msg=$('employeeMessage'),controls=$('employeeControls'),session=localStorage.getItem('ican_employee_session')||'';
+  function login(){controls.innerHTML='<label for="employeeCode">Personal access code</label><input id="employeeCode" type="password" autocomplete="off"><button class="btn btn-filled" id="employeeLogin">Sign in</button>'; $('employeeLogin').onclick=async function(){this.disabled=true;try{var r=await callV5('employeeLogin',[$('employeeCode').value.trim(),qr]);session=r.session;localStorage.setItem('ican_employee_session',session);await status();}catch(e){msg.textContent=e.message;this.disabled=false;}};}
+  async function status(){var r=await callV5('employeeStatus',[session,qr]);msg.textContent='Welcome, '+r.name;var action=r.state==='In'?'Out':'In';controls.innerHTML='<p>Current status: '+(r.state==='In'?'On site':'Off site')+'</p><button class="btn btn-filled" id="employeePunch">Clock '+action.toUpperCase()+'</button><button class="btn btn-tonal" id="employeeLogout">Sign out of account</button>'; $('employeeLogout').onclick=function(){localStorage.removeItem('ican_employee_session');session='';login();};$('employeePunch').onclick=async function(){this.disabled=true;try{var x=await callV5('employeePunch',[session,qr,action,crypto.randomUUID()]);msg.textContent='Successfully clocked '+x.action.toUpperCase()+' at '+x.time;controls.replaceChildren();}catch(e){msg.textContent=e.message;this.disabled=false;}};}
+  if(!session){msg.textContent='Sign in with your personal access code. If the QR expires, scan again.';login();}else try{await status();}catch(e){msg.textContent=e.message;if(/session|revoked/i.test(e.message)){localStorage.removeItem('ican_employee_session');login();}}
+}
 </script>
 </body>
 </html>
