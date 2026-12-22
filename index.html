@@ -256,7 +256,7 @@ tr:last-child td{border-bottom:none}
 .snackbar.bad{background:var(--error);color:#fff}
 @media(min-width:900px){.snackbar{bottom:26px}}
 </style>
-<script src="https://accounts.google.com/gsi/client" async defer></script><meta name="referrer" content="no-referrer"><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><style>.v5panel{max-width:540px;margin:6vh auto;padding:32px;text-align:center;display:grid;gap:18px}.v5panel h1{font-size:30px;color:var(--primary)}.v5panel input{padding:14px;width:100%;margin:12px 0}.v5panel button{margin:8px}.v5panel #qrImage{background:white;padding:20px;min-height:320px;display:grid;place-items:center}.v5panel #qrImage img{max-width:100%}</style></head>
+<meta name="referrer" content="no-referrer"><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><style>.v5panel{max-width:540px;margin:6vh auto;padding:32px;text-align:center;display:grid;gap:18px}.v5panel h1{font-size:30px;color:var(--primary)}.v5panel input{padding:14px;width:100%;margin:12px 0}.v5panel button{margin:8px}.v5panel #qrImage{background:white;padding:20px;min-height:320px;display:grid;place-items:center}.v5panel #qrImage img{max-width:100%}</style></head>
 <body>
 <div class="app">
   <header class="topbar">
@@ -406,7 +406,7 @@ tr:last-child td{border-bottom:none}
 
 // ---------- state ----------
 var db = null;
-var DEFAULT_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwjaPXIKwnHMWf-nby-opBbf9-_bDnbxNa3okI3_fweJw-6uMkDYTDZfxTSSx90E1Rq/exec'; // paste deployment URL here
+var DEFAULT_SCRIPT_URL = ''; // paste deployment URL here
 var scriptUrl = localStorage.getItem('ican_script_url') || DEFAULT_SCRIPT_URL;
 var adminPin  = sessionStorage.getItem('ican_pin') || '';   // kept only for this browser session
 var staffList = [];
@@ -911,7 +911,7 @@ document.addEventListener('DOMContentLoaded', function(){
   if(new URLSearchParams(location.search).has('qr')) { employeePage(); return; }
   boot();
   var btn=document.createElement('button'); btn.className='btn btn-filled'; btn.textContent='Rotating QR display'; btn.onclick=function(){ensurePin('Enter administrator password').then(function(ok){if(ok) stationPage();});};
-  document.querySelector('.clock-strip').after(btn);
+  document.querySelector('.clock-strip').after(btn); var manage=btn.cloneNode();manage.textContent='Manage employees';manage.onclick=()=>ensurePin('Administrator password').then(ok=>{if(ok)manageEmployees();});btn.after(manage);
 });
 async function callV5(fn,args){var r=await api(fn,args);if(!r||!r.ok)throw Error(r&&r.error||'Connection unavailable');return r;}
 function stationPage(){
@@ -923,24 +923,10 @@ function stationPage(){
   rotate();
 }
 async function employeePage(){
-  document.querySelector('.app').style.display='none';var q=new URLSearchParams(location.search),qr=q.get('qr'),backend=q.get('backend');
-  scriptUrl=DEFAULT_SCRIPT_URL; // Never trust a backend supplied by a scanned URL.
-  var panel=document.createElement('section');panel.className='v5panel';panel.innerHTML='<h1>ICAN Staff Attendance</h1><p id="employeeMessage" role="status">Checking session…</p><div id="employeeControls"></div>';document.body.append(panel);
-  var msg=$('employeeMessage'),controls=$('employeeControls'),session=localStorage.getItem('ican_google_session_v51')||'';
-  async function login(){
-    controls.replaceChildren(); msg.textContent='Sign in with your authorised Google account.';
-    try {var cfg=await callV5('googleConfig',[]);
-      if(!window.google?.accounts?.id) throw Error('Google Sign-In is loading. Reload this page.');
-      google.accounts.id.initialize({client_id:cfg.clientId,auto_select:false,callback:async function(result){
-        try{var r=await callV5('googleLogin',[result.credential]);session=r.session;localStorage.setItem('ican_google_session_v51',session);controls.replaceChildren();await status();}
-        catch(e){msg.textContent=e.message;}
-      }});
-      google.accounts.id.renderButton(controls,{theme:'outline',size:'large',text:'continue_with'});
-    }catch(e){msg.textContent=e.message;}
-  }
-  async function status(){var r=await callV5('employeeStatus',[session,qr]);msg.textContent='Welcome, '+r.name;var action=r.state==='In'?'Out':'In';controls.innerHTML='<p>Current status: '+(r.state==='In'?'On site':'Off site')+'</p><button class="btn btn-filled" id="employeePunch">Clock '+action.toUpperCase()+'</button><button class="btn btn-tonal" id="employeeLogout">Sign out of account</button>'; $('employeeLogout').onclick=async function(){try{await callV5('employeeLogout',[session]);localStorage.removeItem('ican_google_session_v51');session='';login();}catch(e){msg.textContent=e.message;}};$('employeePunch').onclick=async function(){this.disabled=true;try{var x=await callV5('employeePunch',[session,qr,action,crypto.randomUUID()]);msg.textContent='Successfully clocked '+x.action.toUpperCase()+' at '+x.time;controls.replaceChildren();}catch(e){msg.textContent=e.message;this.disabled=false;}};}
-  if(!session){msg.textContent='Sign in with Google. If the QR expires, scan again.';login();}else try{await status();}catch(e){msg.textContent=e.message;if(/session|revoked|not authorised|not registered/i.test(e.message)){localStorage.removeItem('ican_google_session_v51');login();}}
-}
-</script>
-</body>
-</html>
+ document.querySelector('.app').style.display='none';scriptUrl=DEFAULT_SCRIPT_URL;var qr=new URLSearchParams(location.search).get('qr');var panel=document.createElement('section');panel.className='v5panel';panel.innerHTML='<h1>ICAN Staff Attendance</h1><p id="employeeMessage" role="status"></p><div id="employeeControls"></div>';document.body.append(panel);var msg=$('employeeMessage'),c=$('employeeControls'),session=localStorage.getItem('ican_pin_session_v52')||'';
+ async function login(){try{var r=await callV5('pinRoster',[qr]);c.innerHTML='<label>Employee<select id="empSelect" style="width:100%;padding:14px"><option value="">Select your name</option></select></label><label>Personal PIN<input id="empPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label><button class="btn btn-filled" id="empLogin">Continue</button>';r.staff.forEach(e=>{var op=document.createElement('option');op.value=e.id;op.textContent=e.name;$('empSelect').append(op);});msg.textContent='Enter your four-digit PIN';$('empLogin').onclick=async function(){this.disabled=true;try{var r=await callV5('pinLogin',[$('empSelect').value,$('empPin').value,qr]);session=r.session;localStorage.setItem('ican_pin_session_v52',session);await status();}catch(e){msg.textContent=e.message;this.disabled=false;}};}catch(e){msg.textContent=e.message;}}
+ async function status(){var r=await callV5('employeeStatus',[session,qr]);msg.textContent='Welcome, '+r.name;var a=r.state==='In'?'Out':'In';c.innerHTML='<button class="btn btn-filled" id="punchNow">Clock '+a.toUpperCase()+'</button><button class="btn btn-tonal" id="switchUser">Sign out</button>';$('punchNow').onclick=async function(){this.disabled=true;try{var x=await callV5('employeePunch',[session,qr,a,crypto.randomUUID()]);msg.textContent='Clocked '+x.action.toUpperCase()+' at '+x.time;c.replaceChildren();}catch(e){msg.textContent=e.message;this.disabled=false;}};$('switchUser').onclick=async()=>{try{await callV5('employeeLogout',[session]);localStorage.removeItem('ican_pin_session_v52');session='';login();}catch(e){msg.textContent=e.message;}};}
+ if(session){try{await status();}catch(e){msg.textContent=e.message;if(/session/i.test(e.message)){localStorage.removeItem('ican_pin_session_v52');login();}}}else login();}
+async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel';panel.style.maxWidth='850px';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<h1>Employee management</h1><button class="btn btn-tonal" id="empExit">Back</button><p id="empNote" role="status"></p><input id="empSearch" placeholder="Search employees"><div id="empList"></div><h2 id="empHeading">Add employee</h2><label>Name<input id="editName"></label><label>Department<input id="editDept"></label><label>New PIN (leave blank to keep existing)<input id="editPin" type="password" inputmode="numeric" maxlength="4"></label><label><input id="editActive" type="checkbox" checked style="width:auto"> Active</label><button class="btn btn-filled" id="empSave">Save employee</button><button class="btn btn-tonal" id="empNew">New employee</button><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-tonal" id="empArchive">Archive employee</button>';var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';location.reload();};function edit(e){id=e?e.id:'';$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
+ function render(){var list=$('empList');list.replaceChildren();staff.filter(e=>(e.name+' '+e.department).toLowerCase().includes($('empSearch').value.toLowerCase())).forEach(e=>{var b=document.createElement('button');b.className='btn btn-tonal';b.style.width='100%';b.textContent=e.name+' · '+(e.department||'No department')+' · '+(e.active?'Active':'Archived')+' · '+(e.hasPin?'PIN set':'No PIN');b.onclick=()=>edit(e);list.append(b);});}async function load(){try{staff=(await callV5('listEmployees',[adminPin])).staff;render();}catch(e){note.textContent=e.message;}}async function save(revoke,archive){if((revoke||archive)&&!id)return;try{await callV5('saveEmployee',[adminPin,{id:id,name:$('editName').value,department:$('editDept').value,pin:$('editPin').value,active:archive?false:$('editActive').checked,revoke:revoke}]);note.textContent='Saved';edit(null);await load();}catch(e){note.textContent=e.message;}}$('empSearch').oninput=render;$('empNew').onclick=()=>edit(null);$('empSave').onclick=()=>save(false,false);$('empRevoke').onclick=()=>{if(confirm('Revoke employee sessions?'))save(true,false);};$('empArchive').onclick=()=>{if(confirm('Archive employee and retain attendance history?'))save(true,true);};await load();}
+</script></body></html>
