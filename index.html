@@ -3,11 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0E7C86">
+<meta name="theme-color" content="#006B70">
+<meta name="color-scheme" content="light dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="icon" href="./icon-192.png">
 <title>ICAN Attendance</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 /* ============ Material You 3 tokens — ICAN teal ============ */
 :root{
@@ -256,14 +259,14 @@ tr:last-child td{border-bottom:none}
 .snackbar.bad{background:var(--error);color:#fff}
 @media(min-width:900px){.snackbar{bottom:26px}}
 </style>
-<meta name="referrer" content="no-referrer"><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><style>.v5panel{max-width:540px;margin:6vh auto;padding:32px;text-align:center;display:grid;gap:18px}.v5panel h1{font-size:30px;color:var(--primary)}.v5panel input{padding:14px;width:100%;margin:12px 0}.v5panel button{margin:8px}.v5panel #qrImage{background:white;padding:20px;min-height:320px;display:grid;place-items:center}.v5panel #qrImage img{max-width:100%}</style><style>
+<meta name="referrer" content="no-referrer"><style>.v5panel{max-width:540px;margin:6vh auto;padding:32px;text-align:center;display:grid;gap:18px}.v5panel h1{font-size:30px;color:var(--primary)}.v5panel input{padding:14px;width:100%;margin:12px 0}.v5panel button{margin:8px}.v5panel #qrImage{background:white;padding:20px;min-height:320px;display:grid;place-items:center}.v5panel #qrImage img{max-width:100%}</style><style>
 .quick{min-height:100dvh;max-width:480px;margin:auto;padding:28px 20px;display:flex;flex-direction:column;justify-content:center;gap:26px;font-family:system-ui,sans-serif}.quick header{display:flex;align-items:center;gap:12px;justify-content:center;letter-spacing:1px}.quick header small{font-size:10px;display:block;letter-spacing:2px}.quick-logo{background:#087e83;color:white;border-radius:14px;padding:12px;font-size:23px;font-weight:800}.quick-card{background:var(--surface,#fff);border:1px solid #aab9ba55;border-radius:28px;padding:30px 22px;text-align:center;box-shadow:0 12px 40px #183a4012}.quick-kicker{font-size:11px;letter-spacing:2px;color:var(--primary);font-weight:700}.quick h1{font-size:30px;line-height:1.15;margin:18px 0 10px}.quick #employeeMessage{min-height:42px;font-size:15px;margin-bottom:18px}.quick-error{color:#b42318!important}.quick input{width:100%;font-size:36px;text-align:center;letter-spacing:14px;padding:18px 8px;border:1px solid #8da6a6;border-radius:16px;margin-bottom:16px;background:transparent;color:inherit}.quick button{font:inherit;cursor:pointer}.quick-primary{width:100%;min-height:64px;border:0;border-radius:17px;background:#087e83;color:white;font-size:20px!important;font-weight:700!important}.quick-primary:disabled{opacity:.5}.quick-out{background:#344c66}.quick-link{background:none;border:0;color:var(--primary);padding:20px 4px;font-size:13px!important}.quick-success{font-size:48px;color:#087e83}.quick-time{font-size:48px;font-weight:750;font-variant-numeric:tabular-nums}.quick footer{text-align:center;font-size:12px;opacity:.65}.v5panel #qrImage{min-height:360px}.v5panel #qrImage canvas,.v5panel #qrImage img{max-width:100%;height:auto}.v5panel #empList{display:grid;gap:5px;max-height:42vh;overflow:auto}.v5panel #empList button{text-align:left;justify-content:flex-start;min-height:48px}.v5panel #empSearch{border-radius:12px}
-</style></head>
+</style><link rel="stylesheet" href="./material.css"></head>
 <body>
-<div class="app">
+<div class="app" style="display:none">
   <header class="topbar">
     <div class="brand">
-      <img src="https://icanskill.com/_ipx/_/img/logo/ican.svg" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
+      
       <div class="brand-mark" aria-hidden="true">iC</div>
       <div>
         <h1 id="brandTitle">ICAN Attendance</h1>
@@ -272,17 +275,17 @@ tr:last-child td{border-bottom:none}
     </div>
     <div class="spacer"></div>
     <nav class="seg-nav" aria-label="Sections">
-      <button data-nav="kiosk" class="active">Kiosk</button>
+      <button data-nav="kiosk" class="active">Manual attendance</button>
       <button data-nav="dashboard">Dashboard</button>
       <button data-nav="settings">Settings</button>
     </nav>
-    <div class="sync-pill" id="syncPill"><span class="dot"></span><span id="syncTxt">Starting…</span></div>
+    <button class="btn btn-tonal" id="globalLock" aria-label="Lock reception">Lock</button><div class="sync-pill" id="syncPill"><span class="dot"></span><span id="syncTxt">Starting…</span></div>
   </header>
 
   <main>
     <!-- ================= KIOSK ================= -->
     <section class="view active" id="view-kiosk">
-      <div class="clock-strip">
+      <div class="section-title"><h2>Manual attendance</h2><p>Reception staff only</p></div><div class="clock-strip">
         <span class="time" id="clockTime">—:—</span>
         <span class="date" id="clockDate"></span>
         <span class="counts">
@@ -300,7 +303,7 @@ tr:last-child td{border-bottom:none}
 
     <!-- ================= DASHBOARD ================= -->
     <section class="view" id="view-dashboard">
-      <div class="dash-tools">
+      <div class="section-title"><h2>Attendance overview</h2></div><div class="dash-tools">
         <input type="date" id="dashDate" aria-label="Dashboard date">
         <button class="btn btn-tonal" id="dashRefresh">↻ Refresh</button>
         <span style="flex:1"></span>
@@ -321,7 +324,7 @@ tr:last-child td{border-bottom:none}
     </section>
 
     <!-- ================= SETTINGS ================= -->
-    <section class="view" id="view-settings">
+    <section class="view" id="view-settings"><div class="section-title"><h2>Settings</h2></div>
       <div class="card">
         <h2>Connection</h2>
         <p class="hint">Paste the Web App URL from Apps Script (Deploy → the link ending in <b>/exec</b>).</p>
@@ -361,9 +364,9 @@ tr:last-child td{border-bottom:none}
   </main>
 
   <nav class="bottom-nav" aria-label="Sections">
-    <button data-nav="kiosk" class="active"><span class="ico">👋</span>Kiosk</button>
-    <button data-nav="dashboard"><span class="ico">📊</span>Dashboard</button>
-    <button data-nav="settings"><span class="ico">⚙️</span>Settings</button>
+    <button data-nav="kiosk" class="active"><span class="ico">👋</span>Manual attendance</button>
+    <button data-nav="dashboard"><span class="ico">▤</span>Dashboard</button>
+    <button data-nav="settings"><span class="ico">⚙</span>Settings</button>
   </nav>
 </div>
 
@@ -408,7 +411,7 @@ tr:last-child td{border-bottom:none}
 
 // ---------- state ----------
 var db = null;
-var DEFAULT_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwjaPXIKwnHMWf-nby-opBbf9-_bDnbxNa3okI3_fweJw-6uMkDYTDZfxTSSx90E1Rq/exec'; // paste deployment URL here
+var DEFAULT_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwjaPXIKwnHMWf-nby-opBbf9-_bDnbxNa3okI3_fweJw-6uMkDYTDZfxTSSx90E1Rq/exec'; // REQUIRED: paste the existing /exec deployment URL here
 var scriptUrl = localStorage.getItem('ican_script_url') || DEFAULT_SCRIPT_URL;
 var adminPin  = sessionStorage.getItem('ican_pin') || '';   // kept only for this browser session
 var staffList = [];
@@ -620,7 +623,7 @@ function punch(name, currentState){
     timestamp: Date.now(), guard:'KIOSK', syncedFlag:'no'
   };
   dbPut('punches',rec).then(function(saved){ if(!saved){snack('Could not save attendance','bad');return;}
-    snack((action==='In'?'📍 ':'🚪 ')+name+' signed '+action.toLowerCase()+' · '+hhmm(rec.time), action==='In'?'good':'');
+    snack(name+' · '+action+' · saved locally, pending sync','');
     $('search').value='';
     renderKiosk();
     pushPending();
@@ -864,7 +867,7 @@ function boot(){
     $('dashRefresh').addEventListener('click', loadDashboard);
     $('dashDate').addEventListener('change', loadDashboard);
     $('dashLock').addEventListener('click', function(){
-      adminPin=''; sessionStorage.removeItem('ican_pin'); reallySetView('kiosk'); snack('Dashboard locked');
+      adminPin=''; sessionStorage.removeItem('ican_pin'); location.reload();
     });
     $('dashRows').addEventListener('click', function(e){
       var btn = e.target.closest('[data-edit]'); if(btn) openEdit(btn);
@@ -910,31 +913,53 @@ function boot(){
   });
 }
 document.addEventListener('DOMContentLoaded', function(){
+  registerApp();
   if(new URLSearchParams(location.search).has('qr')) { employeePage(); return; }
-  boot();
-  var btn=document.createElement('button'); btn.className='btn btn-filled'; btn.textContent='Rotating QR display'; btn.onclick=function(){ensurePin('Enter administrator password').then(function(ok){if(ok) stationPage();});};
-  document.querySelector('.clock-strip').after(btn); var manage=btn.cloneNode();manage.textContent='Manage employees';manage.onclick=()=>ensurePin('Administrator password').then(ok=>{if(ok)manageEmployees();});btn.after(manage);
+  protectedEntry();
 });
+async function protectedEntry(){
+ var panel=document.createElement('main');panel.className='quick public-home';
+ panel.innerHTML='<header><span class="quick-logo">iC</span><strong>ICAN <small>ATTENDANCE</small></strong></header><div class="quick-card"><div class="scan-symbol" aria-hidden="true"><span>▦</span></div><h1>Staff attendance</h1><p>Scan the QR code at reception to clock in or out.</p><button id="installApp" class="quick-link" hidden>Install attendance app</button></div><details class="reception-gate"><summary>Reception access</summary><form id="gateForm"><label for="gatePin">Administrator password</label><input type="password" id="gatePin" required autocomplete="current-password"><button class="quick-primary" id="gateGo">Unlock</button></form><p id="gateError" role="status"></p></details>';document.body.append(panel);
+ bindInstall();
+ var unlocking=false;
+ async function unlock(pin){if(unlocking)return;unlocking=true;var note=$('gateError');note.textContent='Checking…';$('gateGo').disabled=true;try{if(!scriptUrl){throw Error('Server URL is missing. Configure DEFAULT_SCRIPT_URL in index.html.');}var r=await api('verifyPin',[pin]);if(!r||!r.ok)throw Error('Access denied or connection unavailable.');adminPin=pin;sessionStorage.setItem('ican_pin',pin);panel.remove();document.querySelector('.app').style.display='';startProtected();}catch(e){adminPin='';sessionStorage.removeItem('ican_pin');note.textContent=e.message;panel.querySelector('details').open=true;}finally{unlocking=false;if($('gateGo'))$('gateGo').disabled=false;}}
+ $('gateForm').onsubmit=function(e){e.preventDefault();unlock($('gatePin').value);};if(adminPin)await unlock(adminPin);
+}
+function startProtected(){
+  boot();
+  var bar=document.createElement('div');bar.className='workspace-actions';
+  var btn=document.createElement('button');btn.className='btn btn-filled';btn.textContent='Show reception QR';btn.onclick=()=>stationPage();
+  var manage=document.createElement('button');manage.className='btn btn-tonal';manage.textContent='Manage employees';manage.onclick=()=>manageEmployees();
+  bar.append(btn,manage);document.querySelector('.clock-strip').after(bar);
+  $('globalLock').onclick=()=>{adminPin='';sessionStorage.removeItem('ican_pin');location.reload();};
+}
+var installEvent=null;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;bindInstall();});
+window.addEventListener('appinstalled',()=>{installEvent=null;bindInstall();});
+function bindInstall(){var b=$('installApp');if(!b)return;b.hidden=!installEvent;b.onclick=async()=>{if(!installEvent)return;await installEvent.prompt();installEvent=null;bindInstall();};}
+function registerApp(){if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});}
+var qrLoader;
+function loadQr(){if(window.QRCode)return Promise.resolve();if(!qrLoader)qrLoader=new Promise((resolve,reject)=>{var sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';sc.onload=resolve;sc.onerror=()=>{qrLoader=null;sc.remove();reject(Error('QR generator unavailable. Check your internet connection.'));};document.head.append(sc);});return qrLoader;}
 async function callV5(fn,args){var r=await api(fn,args);if(!r||!r.ok)throw Error(r&&r.error||'Connection unavailable');return r;}
 function stationPage(){
   document.querySelector('.app').style.display='none';
-  var panel=document.createElement('section');panel.className='v5panel';panel.innerHTML='<h1>ICAN Attendance</h1><p>Main reception</p><div id="qrImage"></div><h2>Scan to clock in or out</h2><p id="qrTimer" role="status">Connecting…</p><button class="btn btn-tonal" id="qrExit">Exit display</button>';document.body.append(panel);
+  var panel=document.createElement('section');panel.className='v5panel station-panel';panel.innerHTML='<div class="station-heading"><span class="quick-logo">iC</span><div><h1>ICAN Attendance</h1><p>Main reception</p></div></div><div id="qrImage"></div><h2>Scan to clock in or out</h2><p id="qrTimer" role="status">Connecting…</p><button class="btn btn-tonal" id="qrExit">Exit display</button>';document.body.append(panel);
   var stopped=false,timer,refresh;
   $('qrExit').onclick=function(){stopped=true;clearInterval(timer);clearTimeout(refresh);panel.remove();document.querySelector('.app').style.display='';};
-  async function rotate(){try{var r=await callV5('stationCode',[adminPin,'reception']);if(stopped)return;var u=new URL(location.href);u.search='';u.hash='';u.searchParams.set('qr',r.token);$('qrImage').replaceChildren();new QRCode($('qrImage'),{text:u.href,width:320,height:320,correctLevel:QRCode.CorrectLevel.M});var end=performance.now()+Math.max(0,r.expires-r.now-500);clearInterval(timer);function tick(){var left=Math.max(0,Math.ceil((end-performance.now())/1000));$('qrTimer').textContent=left?'Refresh in '+left+' seconds':'Refreshing…';if(!left)$('qrImage').replaceChildren();}tick();timer=setInterval(tick,200);refresh=setTimeout(rotate,Math.max(250,end-performance.now()+600));}catch(e){if(stopped)return;$('qrImage').replaceChildren();$('qrTimer').textContent=e.message;refresh=setTimeout(rotate,3000);}}
+  async function rotate(){try{await loadQr();var r=await callV5('stationCode',[adminPin,'reception']);if(stopped)return;var u=new URL(location.href);u.search='';u.hash='';u.searchParams.set('qr',r.token);$('qrImage').replaceChildren();new QRCode($('qrImage'),{text:u.href,width:320,height:320,correctLevel:QRCode.CorrectLevel.M});var end=performance.now()+Math.max(0,r.expires-r.now-500);clearInterval(timer);function tick(){var left=Math.max(0,Math.ceil((end-performance.now())/1000));$('qrTimer').textContent=left?'Refresh in '+left+' seconds':'Refreshing…';if(!left)$('qrImage').replaceChildren();}tick();timer=setInterval(tick,200);refresh=setTimeout(rotate,Math.max(250,end-performance.now()+600));}catch(e){if(stopped)return;clearInterval(timer);$('qrImage').replaceChildren();$('qrTimer').textContent=e.message;refresh=setTimeout(rotate,3000);}}
   rotate();
 }
 async function employeePage(){
  document.querySelector('.app').style.display='none';scriptUrl=DEFAULT_SCRIPT_URL||scriptUrl;
  var qr=new URLSearchParams(location.search).get('qr'), session=localStorage.getItem('ican_pin_session_v52')||'', busy=false, grant='';
- var panel=document.createElement('main');panel.className='quick';panel.innerHTML='<header><span class="quick-logo">iC</span><strong>ICAN <small>ATTENDANCE</small></strong></header><div class="quick-card"><p class="quick-kicker">STAFF CHECK-IN</p><h1 id="quickTitle">Connecting…</h1><p id="employeeMessage" role="status" aria-live="polite"></p><div id="employeeControls"></div></div><footer>ICAN School · Staff attendance</footer>';document.body.append(panel);
+ var panel=document.createElement('main');panel.className='quick';panel.innerHTML='<header><span class="quick-logo">iC</span><strong>ICAN <small>ATTENDANCE</small></strong></header><div class="quick-card"><h1 id="quickTitle">Connecting…</h1><p id="employeeMessage" role="status" aria-live="polite"></p><div id="employeeControls"></div></div><footer>ICAN School · Staff attendance</footer>';document.body.append(panel);
  var msg=$('employeeMessage'),c=$('employeeControls'),title=$('quickTitle');
  function error(e){msg.textContent=e.message;msg.className='quick-error';}
  function normal(t,m){title.textContent=t;msg.textContent=m;msg.className='';}
- function login(){normal('Enter your PIN','Your personal four-digit PIN identifies you.');c.innerHTML='<form id="quickForm"><input id="empPin" aria-label="Four-digit PIN" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="••••"><button class="quick-primary" id="empLogin" disabled>Continue</button></form>';var input=$('empPin'),btn=$('empLogin');input.oninput=()=>{input.value=input.value.replace(/[^0-9]/g,'').slice(0,4);btn.disabled=input.value.length!==4||busy;if(input.value.length===4&&!busy)submit();};$('quickForm').onsubmit=e=>{e.preventDefault();submit();};async function submit(){if(busy||input.value.length!==4)return;busy=true;btn.disabled=true;btn.textContent='Checking…';try{var r=await callV5('quickLogin',[input.value,grant]);session=r.session;localStorage.setItem('ican_pin_session_v52',session);show(r);}catch(e){error(e);input.value='';btn.textContent='Continue';input.focus();}finally{busy=false;}}}
- function show(r){var a=r.state==='In'?'Out':'In';normal('Hello, '+r.name,r.state==='In'?'You are currently clocked in.':'You are currently clocked out.');c.innerHTML='<button class="quick-primary" id="punchNow">Clock '+a.toUpperCase()+'</button><button class="quick-link" id="switchUser">Not you? Switch employee</button>';var btn=$('punchNow'),id=crypto.randomUUID();btn.classList.toggle('quick-out',a==='Out');btn.onclick=async()=>{if(busy)return;busy=true;btn.disabled=true;btn.textContent='Recording…';try{var x=await callV5('employeePunch',[session,grant,a,id]);normal('Clocked '+x.action.toLowerCase(),'Attendance successfully recorded');c.innerHTML='<div class="quick-success" aria-hidden="true">✓</div><div class="quick-time"></div><p>You can close this page.</p>' ;c.querySelector('.quick-time').textContent=x.time;}catch(e){error(e);btn.disabled=false;btn.textContent='Retry clock '+a.toUpperCase();}finally{busy=false;}};$('switchUser').onclick=async()=>{if(busy)return;busy=true;try{await callV5('employeeLogout',[session]);localStorage.removeItem('ican_pin_session_v52');session='';login();}catch(e){error(e);}finally{busy=false;}};}
- async function start(){if(!scriptUrl){normal('Connection unavailable','Ask reception to configure the server URL in the published website.');return;}normal('Verifying scan…','Please wait a moment.');c.replaceChildren();try{var r=await callV5('beginScan',[qr,session]);grant=r.grant;if(r.name){show(r);}else{localStorage.removeItem('ican_pin_session_v52');session='';login();}}catch(e){error(e);c.innerHTML='<button class="quick-primary" id="retryQuick">Retry connection</button>';$('retryQuick').onclick=start;}}start();
+ function login(){normal('Enter your PIN','Use your personal four-digit PIN.');c.innerHTML='<form id="quickForm"><input id="empPin" aria-label="Four-digit PIN" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="••••"><button class="quick-primary" id="empLogin" disabled>Continue</button></form>';var input=$('empPin'),btn=$('empLogin');input.oninput=()=>{input.value=input.value.replace(/[^0-9]/g,'').slice(0,4);btn.disabled=input.value.length!==4||busy;if(input.value.length===4&&!busy)submit();};$('quickForm').onsubmit=e=>{e.preventDefault();submit();};async function submit(){if(busy||input.value.length!==4)return;busy=true;btn.disabled=true;btn.textContent='Checking…';try{var r=await callV5('quickLogin',[input.value,grant]);session=r.session;localStorage.setItem('ican_pin_session_v52',session);show(r);}catch(e){error(e);input.value='';btn.textContent='Continue';input.focus();}finally{busy=false;}}}
+ function show(r){var a=r.state==='In'?'Out':'In';normal('Hello, '+r.name,r.state==='In'?'Currently on site':'Currently off site');c.innerHTML='<button class="quick-primary" id="punchNow">Clock '+a.toUpperCase()+'</button><button class="quick-link" id="switchUser">Not you? Switch employee</button>';var btn=$('punchNow'),id=crypto.randomUUID();btn.classList.toggle('quick-out',a==='Out');btn.onclick=async()=>{if(busy)return;busy=true;btn.disabled=true;btn.textContent='Recording…';msg.textContent='Saving your attendance. Please keep this page open.';try{var x=await callV5('employeePunch',[session,grant,a,id]);normal('Clocked '+x.action.toLowerCase(),'Attendance successfully recorded');c.innerHTML='<div class="quick-success" aria-hidden="true">✓</div><div class="quick-time"></div><p>You can close this page.</p>' ;c.querySelector('.quick-time').textContent=x.time;}catch(e){error(e);btn.disabled=false;btn.textContent='Retry clock '+a.toUpperCase();}finally{busy=false;}};$('switchUser').onclick=async()=>{if(busy)return;busy=true;try{await callV5('employeeLogout',[session]);localStorage.removeItem('ican_pin_session_v52');session='';login();}catch(e){error(e);}finally{busy=false;}};}
+ async function start(){if(!scriptUrl){normal('Connection unavailable','The reception server is not configured. Please ask reception for assistance.');return;}normal('Verifying scan…','Checking reception QR');c.innerHTML='<div class="progress-track" role="progressbar" aria-label="Verifying scan"><span></span></div>';try{var r=await callV5('beginScan',[qr,session]);grant=r.grant;if(r.name){show(r);}else{localStorage.removeItem('ican_pin_session_v52');session='';login();}}catch(e){error(e);c.innerHTML='<button class="quick-primary" id="retryQuick">Retry connection</button>';$('retryQuick').onclick=start;}}start();
 }
-async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel';panel.style.maxWidth='850px';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<h1>Employee management</h1><button class="btn btn-tonal" id="empExit">Back</button><p id="empNote" role="status"></p><input id="empSearch" placeholder="Search employees"><div id="empList"></div><h2 id="empHeading">Add employee</h2><label>Name<input id="editName"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN (leave blank to keep existing)<input id="editPin" type="password" inputmode="numeric" maxlength="4"></label><label><input id="editActive" type="checkbox" checked style="width:auto"> Active</label><button class="btn btn-filled" id="empSave">Save employee</button><button class="btn btn-tonal" id="empNew">New employee</button><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-tonal" id="empArchive">Archive employee</button>';var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';location.reload();};function edit(e){id=e?e.id:'';$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
- function render(){var list=$('empList');list.replaceChildren();staff.filter(e=>(e.name+' '+e.department).toLowerCase().includes($('empSearch').value.toLowerCase())).forEach(e=>{var b=document.createElement('button');b.className='btn btn-tonal';b.style.width='100%';b.textContent=e.name+' · '+(e.department||'No department')+' · '+(e.active?'Active':'Archived')+' · '+(e.hasPin?'PIN set':'No PIN');b.onclick=()=>edit(e);list.append(b);});}async function load(){try{staff=(await callV5('listEmployees',[adminPin])).staff;render();}catch(e){note.textContent=e.message;}}async function save(revoke,archive){if((revoke||archive)&&!id)return;try{await callV5('saveEmployee',[adminPin,{id:id,name:$('editName').value,department:$('editDept').value,pin:$('editPin').value,active:archive?false:$('editActive').checked,revoke:revoke}]);note.textContent='Saved';edit(null);await load();}catch(e){note.textContent=e.message;}}$('empSearch').oninput=render;$('empNew').onclick=()=>edit(null);$('empSave').onclick=()=>save(false,false);$('empRevoke').onclick=()=>{if(confirm('Revoke employee sessions?'))save(true,false);};$('empArchive').onclick=()=>{if(confirm('Archive employee and retain attendance history?'))save(true,true);};await load();}
+async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name or department" aria-label="Search staff"><div id="empList"></div></section><section class="employee-editor"><h2 id="empHeading">Add employee</h2><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div></section></div>' ;var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';};function edit(e){id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
+ function render(){var list=$('empList');list.replaceChildren();staff.filter(e=>(e.name+' '+e.department).toLowerCase().includes($('empSearch').value.toLowerCase())).forEach(e=>{var b=document.createElement('button');b.className='btn btn-tonal';b.style.width='100%';b.innerHTML='<span class="directory-avatar">'+esc(initials(e.name))+'</span><span class="directory-text"><strong>'+esc(e.name)+'</strong><small>'+esc(e.department||'No department')+' · '+(e.hasPin?'PIN set':'No PIN')+'</small></span><span class="directory-status">'+(e.active?'Active':'Archived')+'</span>';b.onclick=()=>{edit(e);if(innerWidth<740)document.querySelector('.employee-editor').scrollIntoView({behavior:'smooth',block:'start'});};list.append(b);});}async function load(){try{staff=(await callV5('listEmployees',[adminPin])).staff;render();}catch(e){note.textContent=e.message;}}async function save(revoke,archive){if((revoke||archive)&&!id)return;try{await callV5('saveEmployee',[adminPin,{id:id,name:$('editName').value,department:$('editDept').value,pin:$('editPin').value,active:archive?false:$('editActive').checked,revoke:revoke}]);note.textContent='Saved';edit(null);await load();}catch(e){note.textContent=e.message;}}$('empSearch').oninput=render;$('empNew').onclick=()=>{edit(null);$('editName').focus();};$('empSave').onclick=()=>save(false,false);$('empRevoke').onclick=()=>{if(confirm('Revoke employee sessions?'))save(true,false);};$('empArchive').onclick=()=>{if(confirm('Archive employee and retain attendance history?'))save(true,true);};edit(null);await load();}
 </script></body></html>
