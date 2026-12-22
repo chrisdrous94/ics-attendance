@@ -1,10 +1,7 @@
 /**
  * ============================================================
  *  ICAN SCHOOL — STAFF ATTENDANCE BACKEND  (v4.0)
- *  Can be hosted either on GitHub Pages (index.html calls this
- *  script via POST) OR served directly by this Apps Script project
- *  — in that case the HTML file in this project MUST be named
- *  "index" (i.e. index.html) so doGet() can find it.
+ *  Host index.html separately on GitHub Pages.
  * ============================================================
  *
  *  SETUP — do these 3 things:
@@ -23,9 +20,7 @@
  *  3) Deploy: Deploy → New deployment → Web app
  *        Execute as:  Me
  *        Who has access:  Anyone        ← must be "Anyone"
- *     Copy the /exec URL — open it directly in a browser to load the
- *     kiosk (if hosting the HTML here), or paste it in the app's
- *     Settings screen (if hosting index.html on GitHub Pages instead).
+ *     Copy the /exec URL to DEFAULT_SCRIPT_URL in index.html.
  *
  *  IMPORTANT — every time you edit this file you must publish a
  *  NEW VERSION:  Deploy → Manage deployments → ✏️ → Version:
@@ -80,6 +75,18 @@ function doPost(e) {
       case 'getKioskData':    requireAdmin(p[0]); out = getKioskData();                       break;
       case 'syncPunches':     requireAdmin(p[1]); out = v7Mutation(function(){return appendPunches(p[0]);});                    break;
       case 'getPunchesByDate':requireAdmin(p[1]); out = getPunchesByDate(p[0]);               break;
+      case 'pairStation': {
+        requireAdmin(p[0]);
+        var key=Utilities.getUuid()+Utilities.getUuid();
+        PropertiesService.getScriptProperties().setProperty('RECEPTION_HASH',sign('station:'+key));
+        out={ok:true,key:key};
+        break;
+      }
+      case 'revokeStation':
+        requireAdmin(p[0]);
+        PropertiesService.getScriptProperties().deleteProperty('RECEPTION_HASH');
+        out={ok:true};
+        break;
       case 'stationCode': out = stationCode(p[0],p[1]); break;
       case 'beginScan': out=beginScan(p[0],p[1]); break;
       case 'quickLogin': out=quickLogin(p[0],p[1]); break;
@@ -88,7 +95,11 @@ function doPost(e) {
       case 'saveEmployee': requireAdmin(p[0]); out=saveEmployee(p[1]); break;
       case 'employeeLogout': out = employeeLogout(p[0]); break;
       case 'employeeStatus': out = employeeStatus(p[0],p[1]); break;
-      case 'employeePunch': out = employeePunch(p[0],p[1],p[2],p[3]); break;
+      case 'schoolSite':
+        requireAdmin(p[0]);
+        out={ok:true,site:schoolSite(p[1])};
+        break;
+      case 'employeePunch': out = employeePunch(p[0],p[1],p[2],p[3],p[4]); break;
       case 'verifyPin':       out = { ok: adminOK(p[0]) };           break;
       case 'getDashboard':    out = getDashboard(p[0], p[1]);             break;
       case 'updatePunchTime': requireAdmin(p[0]); out = v7Mutation(function(){return updatePunchTime(p[0], p[1], p[2]);});    break;
@@ -107,12 +118,8 @@ function doGet(e) {
   var action = (e && e.parameter && e.parameter.action) || '';
   try {
     if (action === 'debug') return jsonOut({ok:true});
-    // Default: serve the kiosk web app itself (index.html must be an
-    // HTML file in this Apps Script project named "index").
-    return HtmlService.createHtmlOutputFromFile('index')
-      .setTitle('ICAN Attendance')
-      .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
-      ;
+    // Serve the frontend separately. HTML Service would expose server functions via google.script.run.
+    return jsonOut({ok:false,error:'Use the attendance site.'});
   } catch (err) {
     return jsonOut({ ok: false, error: String(err) });
   }
@@ -302,9 +309,11 @@ function issueEmployeeCode(){
   for(var i=1;i<rows.length;i++) if(rows[i][0]===name) sh.getRange(i+1,3).setValue(false);
   sh.appendRow([name,sign('employee:'+code),true]); Logger.log(code);
 }
-function stationCode(pin,station){
-  requireAdmin(pin); if(station!=='reception') throw Error('Unknown station');
-  var expires=(Math.floor(Date.now()/30000)+1)*30000, payload=station+'.'+expires;
+function stationCode(key,station){
+  var hash=PropertiesService.getScriptProperties().getProperty('RECEPTION_HASH');
+  if(station!=='reception'||!hash||typeof key!=='string'||sign('station:'+key)!==hash)
+    throw Error('Station disabled');
+  var expires=Date.now()+30000, payload=station+'.'+expires;
   return {ok:true,token:payload+'.'+sign(payload),expires:expires,now:Date.now()};
 }
 function checkQR(token){
@@ -338,18 +347,44 @@ function lastState(name){return v7State(name).state;}
 // A short signed scan grant is independent of the rotating display.
 function beginScan(qr,session){var l=LockService.getScriptLock();l.waitLock(20000);try{return beginScanLocked(qr,session);}finally{l.releaseLock();}}
 function beginScanLocked(qr,session){
- checkQR(qr); var exp=Date.now()+180000, payload='scan.'+exp+'.'+Utilities.getUuid();
+ checkQR(qr); var exp=Date.now()+60000, payload='scan.'+exp+'.'+Utilities.getUuid();
  var result={ok:true,grant:payload+'.'+sign(payload),expires:exp};
  if(session){try{var name=employeeName(session);result.name=name;result.state=lastState(name);}catch(e){if(!/Session expired|Session revoked/.test(String(e)))throw e;}}
  return result;
 }
-function checkGrant(grant){var a=String(grant||'').split('.'),exp=Number(a[1]);if(a.length!==4||a[0]!=='scan'||!Number.isFinite(exp)||exp<=Date.now()||exp>Date.now()+180000||sign(a.slice(0,3).join('.'))!==a[3])throw Error('Attendance window expired. Scan a new QR code.');}
+function checkGrant(grant){var a=String(grant||'').split('.'),exp=Number(a[1]);if(a.length!==4||a[0]!=='scan'||!Number.isFinite(exp)||exp<=Date.now()||exp>Date.now()+60000||sign(a.slice(0,3).join('.'))!==a[3])throw Error('Attendance window expired. Scan a new QR code.');}
 function employeeStatus(session,grant){var l=LockService.getScriptLock();l.waitLock(20000);try{checkGrant(grant);var name=employeeName(session);return {ok:true,name:name,state:lastState(name)};}finally{l.releaseLock();}}
-function employeePunch(session,grant,action,id){
+function validPoint(p){
+  return p && Number.isFinite(p.lat) && Math.abs(p.lat)<=90 &&
+    Number.isFinite(p.lng) && Math.abs(p.lng)<=180;
+}
+function schoolSite(p){
+  var props=PropertiesService.getScriptProperties();
+  if(p===undefined)return JSON.parse(props.getProperty('SCHOOL_LOCATION')||'null');
+  if(!validPoint(p)||!Number.isInteger(p.radius)||p.radius<25||p.radius>500)
+    throw Error('Enter valid coordinates and a radius from 25 to 500 metres.');
+  var site={lat:p.lat,lng:p.lng,radius:p.radius};
+  props.setProperty('SCHOOL_LOCATION',JSON.stringify(site));
+  return site;
+}
+function verifyLocation(p){
+  var site=schoolSite();
+  if(!site)throw Error('School location is not configured. Please contact reception.');
+  if(!validPoint(p)||!Number.isFinite(p.accuracy)||p.accuracy<=0||p.accuracy>50)
+    throw Error('A more accurate location is needed. Move near a window and retry.');
+  var rad=Math.PI/180;
+  var a=Math.sin((p.lat-site.lat)*rad/2)**2+
+    Math.cos(site.lat*rad)*Math.cos(p.lat*rad)*Math.sin((p.lng-site.lng)*rad/2)**2;
+  var metres=12742000*Math.asin(Math.sqrt(Math.min(1,a)));
+  if(metres+p.accuracy>site.radius)
+    throw Error('Location could not be confirmed inside the school area. Move closer to reception and retry.');
+}
+function employeePunch(session,grant,action,id,position){
  checkGrant(grant);if(!['In','Out'].includes(action)||!/^[a-zA-Z0-9-]{16,100}$/.test(id))throw Error('Invalid attendance request');
  var lock=LockService.getScriptLock();lock.waitLock(20000);
- try{var name=employeeName(session),st=v7State(name),useId='scan-'+sign(grant+':'+name).replace(/_/g,'-'),old=st.recent.find(x=>x.id===useId);
+ try{checkGrant(grant);var name=employeeName(session),st=v7State(name),useId='scan-'+sign(grant+':'+name).replace(/_/g,'-'),old=st.recent.find(x=>x.id===useId);
  if(old){if(old.action!==action)throw Error('Scan a new QR code for another action.');return {ok:true,time:old.time,action:action};}
+ verifyLocation(position);
  if(st.state===action)throw Error('Already clocked '+action.toLowerCase());
  var now=new Date(),time=timeKey(now),props=PropertiesService.getScriptProperties();v7Dirty();
  getSheet().appendRow([now,dateKey(now),'QR',name,action,time,'',useId]);SpreadsheetApp.flush();

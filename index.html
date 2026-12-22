@@ -261,12 +261,16 @@ tr:last-child td{border-bottom:none}
 </style>
 <meta name="referrer" content="no-referrer"><style>.v5panel{max-width:540px;margin:6vh auto;padding:32px;text-align:center;display:grid;gap:18px}.v5panel h1{font-size:30px;color:var(--primary)}.v5panel input{padding:14px;width:100%;margin:12px 0}.v5panel button{margin:8px}.v5panel #qrImage{background:white;padding:20px;min-height:320px;display:grid;place-items:center}.v5panel #qrImage img{max-width:100%}</style><style>
 .quick{min-height:100dvh;max-width:480px;margin:auto;padding:28px 20px;display:flex;flex-direction:column;justify-content:center;gap:26px;font-family:system-ui,sans-serif}.quick header{display:flex;align-items:center;gap:12px;justify-content:center;letter-spacing:1px}.quick header small{font-size:10px;display:block;letter-spacing:2px}.quick-logo{background:#087e83;color:white;border-radius:14px;padding:12px;font-size:23px;font-weight:800}.quick-card{background:var(--surface,#fff);border:1px solid #aab9ba55;border-radius:28px;padding:30px 22px;text-align:center;box-shadow:0 12px 40px #183a4012}.quick-kicker{font-size:11px;letter-spacing:2px;color:var(--primary);font-weight:700}.quick h1{font-size:30px;line-height:1.15;margin:18px 0 10px}.quick #employeeMessage{min-height:42px;font-size:15px;margin-bottom:18px}.quick-error{color:#b42318!important}.quick input{width:100%;font-size:36px;text-align:center;letter-spacing:14px;padding:18px 8px;border:1px solid #8da6a6;border-radius:16px;margin-bottom:16px;background:transparent;color:inherit}.quick button{font:inherit;cursor:pointer}.quick-primary{width:100%;min-height:64px;border:0;border-radius:17px;background:#087e83;color:white;font-size:20px!important;font-weight:700!important}.quick-primary:disabled{opacity:.5}.quick-out{background:#344c66}.quick-link{background:none;border:0;color:var(--primary);padding:20px 4px;font-size:13px!important}.quick-success{font-size:48px;color:#087e83}.quick-time{font-size:48px;font-weight:750;font-variant-numeric:tabular-nums}.quick footer{text-align:center;font-size:12px;opacity:.65}.v5panel #qrImage{min-height:360px}.v5panel #qrImage canvas,.v5panel #qrImage img{max-width:100%;height:auto}.v5panel #empList{display:grid;gap:5px;max-height:42vh;overflow:auto}.v5panel #empList button{text-align:left;justify-content:flex-start;min-height:48px}.v5panel #empSearch{border-radius:12px}
-</style><link rel="stylesheet" href="./material.css"></head>
+</style><link rel="stylesheet" href="./material.css"><style>
+.public-home #qrImage{background:white;padding:26px;margin:12px auto;width:min(100%,372px);border-radius:18px}
+.public-home #qrImage img,.public-home #qrImage canvas{width:100%;height:auto;margin:auto}
+.workspace-actions{flex-wrap:wrap}
+</style></head>
 <body>
 <div class="app" style="display:none">
   <header class="topbar">
     <div class="brand">
-      
+
       <div class="brand-mark" aria-hidden="true">iC</div>
       <div>
         <h1 id="brandTitle">ICAN Attendance</h1>
@@ -327,17 +331,31 @@ tr:last-child td{border-bottom:none}
     <section class="view" id="view-settings"><div class="section-title"><h2>Settings</h2></div>
       <div class="card">
         <h2>Connection</h2>
-        <p class="hint">Paste the Web App URL from Apps Script (Deploy → the link ending in <b>/exec</b>).</p>
+        <p class="hint">The server is configured in index.html.</p>
         <div class="field">
           <label for="scriptUrl">Apps Script deployment URL</label>
-          <input id="scriptUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+          <input id="scriptUrl" readonly type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
         </div>
         <div class="btn-row">
-          <button class="btn btn-filled" id="btnSaveUrl">Save &amp; test connection</button>
+          <button class="btn btn-filled" id="btnSaveUrl">Test connection</button>
         </div>
         <div class="note" id="connNote"></div>
       </div>
 
+      <div class="card">
+        <h2>School location</h2>
+        <p class="hint">Required for QR attendance. Set the centre at reception or enter map coordinates. Staff need location accuracy within 50 metres.</p>
+        <form id="siteForm">
+          <div class="field"><label for="siteLat">Latitude</label><input required id="siteLat" type="number" step="any" min="-90" max="90"></div>
+          <div class="field"><label for="siteLng">Longitude</label><input required id="siteLng" type="number" step="any" min="-180" max="180"></div>
+          <div class="field"><label for="siteRadius">Radius in metres (25-500)</label><input required id="siteRadius" type="number" min="25" max="500" value="100"></div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-tonal" id="locateSite">Use current location</button>
+            <button class="btn btn-filled">Save school location</button>
+          </div>
+          <div class="note" role="status" id="siteNote"></div>
+        </form>
+      </div>
       <div class="card">
         <h2>Kiosk &amp; rules</h2>
         <p class="hint">Saved to the server — applies on every device. Requires the admin PIN.</p>
@@ -412,8 +430,9 @@ tr:last-child td{border-bottom:none}
 // ---------- state ----------
 var db = null;
 var DEFAULT_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwjaPXIKwnHMWf-nby-opBbf9-_bDnbxNa3okI3_fweJw-6uMkDYTDZfxTSSx90E1Rq/exec'; // REQUIRED: paste the existing /exec deployment URL here
-var scriptUrl = localStorage.getItem('ican_script_url') || DEFAULT_SCRIPT_URL;
-var adminPin  = sessionStorage.getItem('ican_pin') || '';   // kept only for this browser session
+var scriptUrl = DEFAULT_SCRIPT_URL;
+var adminPin = '';
+sessionStorage.removeItem('ican_pin');
 var staffList = [];
 var settings  = { lateTime:'08:35', earlyTime:'16:00', kioskTitle:'ICAN Attendance', kioskSubtitle:'Tap your name to sign in or out' };
 var serverPunches = [];      // today's punches already on the sheet
@@ -659,7 +678,6 @@ function submitPin(){
   api('verifyPin',[val]).then(function(res){
     if(res && res.ok){
       adminPin = val;
-      sessionStorage.setItem('ican_pin', val);
       closePin(true);
     } else {
       $('pinErr').textContent = (res && res.error) ? res.error : 'Wrong PIN';
@@ -778,13 +796,6 @@ function showNote(id, kind, msg){
   var n = $(id); n.className='note show '+kind; n.innerHTML = msg;
 }
 function saveUrl(){
-  var url = $('scriptUrl').value.trim();
-  if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)){
-    showNote('connNote','err','That doesn\u2019t look like a deployment URL. It should start with <b>https://script.google.com/</b> and end with <b>/exec</b>.');
-    return;
-  }
-  localStorage.setItem('ican_script_url', url);
-  scriptUrl = url;
   showNote('connNote','info','Testing connection…');
   api('getKioskData',[adminPin]).then(function(res){
     if(res && res.ok){
@@ -919,18 +930,52 @@ document.addEventListener('DOMContentLoaded', function(){
 });
 async function protectedEntry(){
  var panel=document.createElement('main');panel.className='quick public-home';
- panel.innerHTML='<header><span class="quick-logo">iC</span><strong>ICAN <small>ATTENDANCE</small></strong></header><div class="quick-card"><div class="scan-symbol" aria-hidden="true"><span>▦</span></div><h1>Staff attendance</h1><p>Scan the QR code at reception to clock in or out.</p><button id="installApp" class="quick-link" hidden>Install attendance app</button></div><details class="reception-gate"><summary>Reception access</summary><form id="gateForm"><label for="gatePin">Administrator password</label><input type="password" id="gatePin" required autocomplete="current-password"><button class="quick-primary" id="gateGo">Unlock</button></form><p id="gateError" role="status"></p></details>';document.body.append(panel);
+ panel.innerHTML='<header><span class="quick-logo">iC</span><strong>ICAN <small>ATTENDANCE</small></strong></header><div class="quick-card"><h1>Staff attendance</h1><div id="qrImage" hidden></div><p id="qrTimer">Scan the QR code at reception to clock in or out.</p><button id="installApp" class="quick-link" hidden>Install attendance app</button></div><details class="reception-gate"><summary>Reception access</summary><form id="gateForm"><label for="gatePin">Administrator password</label><input type="password" id="gatePin" required autocomplete="current-password"><button class="quick-primary" id="gateGo">Unlock</button></form><p id="gateError" role="status"></p></details>';document.body.append(panel);
  bindInstall();
+ var key=localStorage.getItem('receptionKey');
+ var stop=key ? stationPage(key) : function(){};
  var unlocking=false;
- async function unlock(pin){if(unlocking)return;unlocking=true;var note=$('gateError');note.textContent='Checking…';$('gateGo').disabled=true;try{if(!scriptUrl){throw Error('Server URL is missing. Configure DEFAULT_SCRIPT_URL in index.html.');}var r=await api('verifyPin',[pin]);if(!r||!r.ok)throw Error('Access denied or connection unavailable.');adminPin=pin;sessionStorage.setItem('ican_pin',pin);panel.remove();document.querySelector('.app').style.display='';startProtected();}catch(e){adminPin='';sessionStorage.removeItem('ican_pin');note.textContent=e.message;panel.querySelector('details').open=true;}finally{unlocking=false;if($('gateGo'))$('gateGo').disabled=false;}}
- $('gateForm').onsubmit=function(e){e.preventDefault();unlock($('gatePin').value);};if(adminPin)await unlock(adminPin);
+ async function unlock(pin){if(unlocking)return;unlocking=true;var note=$('gateError');note.textContent='Checking…';$('gateGo').disabled=true;try{if(!scriptUrl){throw Error('Server URL is missing. Configure DEFAULT_SCRIPT_URL in index.html.');}var r=await api('verifyPin',[pin]);if(!r||!r.ok)throw Error('Access denied or connection unavailable.');adminPin=pin;stop();panel.remove();document.querySelector('.app').style.display='';startProtected();}catch(e){adminPin='';sessionStorage.removeItem('ican_pin');note.textContent=e.message;panel.querySelector('details').open=true;}finally{unlocking=false;if($('gateGo'))$('gateGo').disabled=false;}}
+ $('gateForm').onsubmit=function(e){e.preventDefault();unlock($('gatePin').value);};
 }
 function startProtected(){
   boot();
+  bindLocation();
   var bar=document.createElement('div');bar.className='workspace-actions';
-  var btn=document.createElement('button');btn.className='btn btn-filled';btn.textContent='Show reception QR';btn.onclick=()=>stationPage();
+  var btn=document.createElement('button');
+  btn.className='btn btn-filled';
+  btn.textContent=localStorage.getItem('receptionKey')?'Lock & show QR':'Set up reception QR';
+  btn.onclick=async function(){
+    if(localStorage.getItem('receptionKey')) return location.reload();
+    if(!confirm('Make this browser the only reception display? This replaces any previous display and locks admin access.')) return;
+    try{
+      btn.disabled=true;
+      var result=await callV5('pairStation',[adminPin]);
+      localStorage.setItem('receptionKey',result.key);
+      location.reload();
+    }catch(e){snack(e.message,'err');btn.disabled=false;}
+  };
+  var revoke=document.createElement('button');
+  revoke.className='btn btn-tonal';
+  revoke.textContent='Disable reception QR';
+  revoke.onclick=async function(){
+    if(!confirm('Stop issuing codes to the current reception display?')) return;
+    try{
+      await callV5('revokeStation',[adminPin]);
+      localStorage.removeItem('receptionKey');
+      location.reload();
+    }catch(e){snack(e.message,'err');}
+  };
+  var idle;
+  function resetIdle(){
+    clearTimeout(idle);
+    idle=setTimeout(()=>location.reload(),300000);
+  }
+  ['pointerdown','keydown','scroll'].forEach(event=>document.addEventListener(event,resetIdle,true));
+  resetIdle();
+  window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
   var manage=document.createElement('button');manage.className='btn btn-tonal';manage.textContent='Manage employees';manage.onclick=()=>manageEmployees();
-  bar.append(btn,manage);document.querySelector('.clock-strip').after(bar);
+  bar.append(btn,manage,revoke);document.querySelector('.clock-strip').after(bar);
   $('globalLock').onclick=()=>{adminPin='';sessionStorage.removeItem('ican_pin');location.reload();};
 }
 var installEvent=null;
@@ -941,13 +986,87 @@ function registerApp(){if('serviceWorker' in navigator&&window.isSecureContext)n
 var qrLoader;
 function loadQr(){if(window.QRCode)return Promise.resolve();if(!qrLoader)qrLoader=new Promise((resolve,reject)=>{var sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';sc.onload=resolve;sc.onerror=()=>{qrLoader=null;sc.remove();reject(Error('QR generator unavailable. Check your internet connection.'));};document.head.append(sc);});return qrLoader;}
 async function callV5(fn,args){var r=await api(fn,args);if(!r||!r.ok)throw Error(r&&r.error||'Connection unavailable');return r;}
-function stationPage(){
-  document.querySelector('.app').style.display='none';
-  var panel=document.createElement('section');panel.className='v5panel station-panel';panel.innerHTML='<div class="station-heading"><span class="quick-logo">iC</span><div><h1>ICAN Attendance</h1><p>Main reception</p></div></div><div id="qrImage"></div><h2>Scan to clock in or out</h2><p id="qrTimer" role="status">Connecting…</p><button class="btn btn-tonal" id="qrExit">Exit display</button>';document.body.append(panel);
-  var stopped=false,timer,refresh;
-  $('qrExit').onclick=function(){stopped=true;clearInterval(timer);clearTimeout(refresh);panel.remove();document.querySelector('.app').style.display='';};
-  async function rotate(){try{await loadQr();var r=await callV5('stationCode',[adminPin,'reception']);if(stopped)return;var u=new URL(location.href);u.search='';u.hash='';u.searchParams.set('qr',r.token);$('qrImage').replaceChildren();new QRCode($('qrImage'),{text:u.href,width:320,height:320,correctLevel:QRCode.CorrectLevel.M});var end=performance.now()+Math.max(0,r.expires-r.now-500);clearInterval(timer);function tick(){var left=Math.max(0,Math.ceil((end-performance.now())/1000));$('qrTimer').textContent=left?'Refresh in '+left+' seconds':'Refreshing…';if(!left)$('qrImage').replaceChildren();}tick();timer=setInterval(tick,200);refresh=setTimeout(rotate,Math.max(250,end-performance.now()+600));}catch(e){if(stopped)return;clearInterval(timer);$('qrImage').replaceChildren();$('qrTimer').textContent=e.message;refresh=setTimeout(rotate,3000);}}
+function stationPage(key){
+  var stopped=false,timer,refresh,box=$('qrImage'),status=$('qrTimer');
+  function clear(){clearInterval(timer);box.hidden=true;box.replaceChildren();}
+  function stop(){stopped=true;clearTimeout(refresh);clear();}
+  async function rotate(){
+    try{
+      await loadQr();
+      if(stopped)return;
+      var started=performance.now();
+      var r=await callV5('stationCode',[key,'reception']);
+      if(stopped)return;
+      var end=started+r.expires-r.now;
+      var u=new URL(location.href);
+      u.search='';u.hash='';u.searchParams.set('qr',r.token);
+      clear();
+      box.hidden=false;
+      new QRCode(box,{text:u.href,width:320,height:320,correctLevel:QRCode.CorrectLevel.M});
+      function tick(){
+        var left=Math.max(0,Math.ceil((end-performance.now())/1000));
+        status.textContent=left?'Scan to clock in or out - '+left+'s':'Refreshing...';
+        if(!left)clear();
+      }
+      timer=setInterval(tick,250);tick();
+      refresh=setTimeout(rotate,Math.max(500,end-performance.now()));
+    }catch(e){
+      if(stopped)return;
+      clear();
+      if(e.message.includes('Station disabled')){
+        if(localStorage.getItem('receptionKey')===key)localStorage.removeItem('receptionKey');
+        status.textContent='Display disabled. Sign in to set up reception again.';
+        return;
+      }
+      status.textContent='QR unavailable. Retrying...';
+      refresh=setTimeout(rotate,5000);
+    }
+  }
+  status.textContent='Connecting...';
   rotate();
+  return stop;
+}
+function currentPosition(){
+  return new Promise((resolve,reject)=>{
+    if(!navigator.geolocation)return reject(Error('Location unavailable. Open this site using HTTPS.'));
+    navigator.geolocation.getCurrentPosition(({coords})=>{
+      resolve({lat:coords.latitude,lng:coords.longitude,accuracy:coords.accuracy});
+    },e=>reject(Error(e.code===1?'Allow location access in browser settings and retry, or ask reception.':'Location unavailable. Move near a window and retry, or ask reception.')),
+    {enableHighAccuracy:true,maximumAge:0,timeout:15000});
+  });
+}
+async function bindLocation(){
+  var form=$('siteForm'),locate=$('locateSite');
+  function fill(p){
+    $('siteLat').value=p.lat;
+    $('siteLng').value=p.lng;
+    if(p.radius)$('siteRadius').value=p.radius;
+  }
+  function report(e){showNote('siteNote','err',esc(e.message));}
+  locate.onclick=async()=>{
+    locate.disabled=true;
+    showNote('siteNote','info','Checking location...');
+    try{
+      var p=await currentPosition();
+      if(p.accuracy>50)throw Error('Accuracy exceeds 50 metres. Try a phone at reception or enter map coordinates.');
+      fill(p);
+      showNote('siteNote','info','Accuracy within '+Math.ceil(p.accuracy)+' m. Review coordinates and save.');
+    }catch(e){report(e);}finally{locate.disabled=false;}
+  };
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    var site={lat:$('siteLat').valueAsNumber,lng:$('siteLng').valueAsNumber,radius:$('siteRadius').valueAsNumber};
+    if(!confirm('Apply this school location to all QR clock-ins and clock-outs?'))return;
+    try{
+      await callV5('schoolSite',[adminPin,site]);
+      showNote('siteNote','ok','School location saved.');
+    }catch(err){report(err);}
+  };
+  try{
+    var r=await callV5('schoolSite',[adminPin]);
+    if(r.site&&!$('siteLat').value&&!$('siteLng').value)fill(r.site);
+    if(!r.site)showNote('siteNote','err','QR attendance is blocked until you save the school location.');
+  }catch(e){report(e);}
 }
 async function employeePage(){
  document.querySelector('.app').style.display='none';scriptUrl=DEFAULT_SCRIPT_URL||scriptUrl;
@@ -957,7 +1076,7 @@ async function employeePage(){
  function error(e){msg.textContent=e.message;msg.className='quick-error';}
  function normal(t,m){title.textContent=t;msg.textContent=m;msg.className='';}
  function login(){normal('Enter your PIN','Use your personal four-digit PIN.');c.innerHTML='<form id="quickForm"><input id="empPin" aria-label="Four-digit PIN" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="••••"><button class="quick-primary" id="empLogin" disabled>Continue</button></form>';var input=$('empPin'),btn=$('empLogin');input.oninput=()=>{input.value=input.value.replace(/[^0-9]/g,'').slice(0,4);btn.disabled=input.value.length!==4||busy;if(input.value.length===4&&!busy)submit();};$('quickForm').onsubmit=e=>{e.preventDefault();submit();};async function submit(){if(busy||input.value.length!==4)return;busy=true;btn.disabled=true;btn.textContent='Checking…';try{var r=await callV5('quickLogin',[input.value,grant]);session=r.session;localStorage.setItem('ican_pin_session_v52',session);show(r);}catch(e){error(e);input.value='';btn.textContent='Continue';input.focus();}finally{busy=false;}}}
- function show(r){var a=r.state==='In'?'Out':'In';normal('Hello, '+r.name,r.state==='In'?'Currently on site':'Currently off site');c.innerHTML='<button class="quick-primary" id="punchNow">Clock '+a.toUpperCase()+'</button><button class="quick-link" id="switchUser">Not you? Switch employee</button>';var btn=$('punchNow'),id=crypto.randomUUID();btn.classList.toggle('quick-out',a==='Out');btn.onclick=async()=>{if(busy)return;busy=true;btn.disabled=true;btn.textContent='Recording…';msg.textContent='Saving your attendance. Please keep this page open.';try{var x=await callV5('employeePunch',[session,grant,a,id]);normal('Clocked '+x.action.toLowerCase(),'Attendance successfully recorded');c.innerHTML='<div class="quick-success" aria-hidden="true">✓</div><div class="quick-time"></div><p>You can close this page.</p>' ;c.querySelector('.quick-time').textContent=x.time;}catch(e){error(e);btn.disabled=false;btn.textContent='Retry clock '+a.toUpperCase();}finally{busy=false;}};$('switchUser').onclick=async()=>{if(busy)return;busy=true;try{await callV5('employeeLogout',[session]);localStorage.removeItem('ican_pin_session_v52');session='';login();}catch(e){error(e);}finally{busy=false;}};}
+ function show(r){var a=r.state==='In'?'Out':'In';normal('Hello, '+r.name,r.state==='In'?'Currently on site':'Currently off site');c.innerHTML='<p>We check your location when you clock in or out. Your coordinates are not saved in attendance records.</p><button class="quick-primary" id="punchNow">Clock '+a.toUpperCase()+'</button><button class="quick-link" id="switchUser">Not you? Switch employee</button>';var btn=$('punchNow'),id=crypto.randomUUID();btn.classList.toggle('quick-out',a==='Out');btn.onclick=async()=>{if(busy)return;busy=true;btn.disabled=true;btn.textContent='Checking location...';msg.textContent='Allow precise location access to continue.';try{var position=await currentPosition();btn.textContent='Recording...';msg.textContent='Saving attendance...';var x=await callV5('employeePunch',[session,grant,a,id,position]);normal('Clocked '+x.action.toLowerCase(),'Attendance successfully recorded');c.innerHTML='<div class="quick-success" aria-hidden="true">✓</div><div class="quick-time"></div><p>You can close this page.</p>' ;c.querySelector('.quick-time').textContent=x.time;}catch(e){error(e);btn.disabled=false;btn.textContent='Retry clock '+a.toUpperCase();}finally{busy=false;}};$('switchUser').onclick=async()=>{if(busy)return;busy=true;try{await callV5('employeeLogout',[session]);localStorage.removeItem('ican_pin_session_v52');session='';login();}catch(e){error(e);}finally{busy=false;}};}
  async function start(){if(!scriptUrl){normal('Connection unavailable','The reception server is not configured. Please ask reception for assistance.');return;}normal('Verifying scan…','Checking reception QR');c.innerHTML='<div class="progress-track" role="progressbar" aria-label="Verifying scan"><span></span></div>';try{var r=await callV5('beginScan',[qr,session]);grant=r.grant;if(r.name){show(r);}else{localStorage.removeItem('ican_pin_session_v52');session='';login();}}catch(e){error(e);c.innerHTML='<button class="quick-primary" id="retryQuick">Retry connection</button>';$('retryQuick').onclick=start;}}start();
 }
 async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name or department" aria-label="Search staff"><div id="empList"></div></section><section class="employee-editor"><h2 id="empHeading">Add employee</h2><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div></section></div>' ;var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';};function edit(e){id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
