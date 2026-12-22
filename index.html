@@ -256,7 +256,7 @@ tr:last-child td{border-bottom:none}
 .snackbar.bad{background:var(--error);color:#fff}
 @media(min-width:900px){.snackbar{bottom:26px}}
 </style>
-<meta name="referrer" content="no-referrer"><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><style>.v5panel{max-width:540px;margin:6vh auto;padding:32px;text-align:center;display:grid;gap:18px}.v5panel h1{font-size:30px;color:var(--primary)}.v5panel input{padding:14px;width:100%;margin:12px 0}.v5panel button{margin:8px}.v5panel #qrImage{background:white;padding:20px;min-height:320px;display:grid;place-items:center}.v5panel #qrImage img{max-width:100%}</style></head>
+<script src="https://accounts.google.com/gsi/client" async defer></script><meta name="referrer" content="no-referrer"><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><style>.v5panel{max-width:540px;margin:6vh auto;padding:32px;text-align:center;display:grid;gap:18px}.v5panel h1{font-size:30px;color:var(--primary)}.v5panel input{padding:14px;width:100%;margin:12px 0}.v5panel button{margin:8px}.v5panel #qrImage{background:white;padding:20px;min-height:320px;display:grid;place-items:center}.v5panel #qrImage img{max-width:100%}</style></head>
 <body>
 <div class="app">
   <header class="topbar">
@@ -919,17 +919,27 @@ function stationPage(){
   var panel=document.createElement('section');panel.className='v5panel';panel.innerHTML='<h1>ICAN Attendance</h1><p>Main reception</p><div id="qrImage"></div><h2>Scan to clock in or out</h2><p id="qrTimer" role="status">Connecting…</p><button class="btn btn-tonal" id="qrExit">Exit display</button>';document.body.append(panel);
   var stopped=false,timer,refresh;
   $('qrExit').onclick=function(){stopped=true;clearInterval(timer);clearTimeout(refresh);panel.remove();document.querySelector('.app').style.display='';};
-  async function rotate(){try{var r=await callV5('stationCode',[adminPin,'reception']);if(stopped)return;var u=new URL(location.href);u.search='';u.hash='';u.searchParams.set('qr',r.token);u.searchParams.set('backend',scriptUrl);$('qrImage').replaceChildren();new QRCode($('qrImage'),{text:u.href,width:280,height:280,correctLevel:QRCode.CorrectLevel.M});var end=performance.now()+Math.max(0,r.expires-r.now-500);clearInterval(timer);function tick(){var left=Math.max(0,Math.ceil((end-performance.now())/1000));$('qrTimer').textContent=left?'Refresh in '+left+' seconds':'Refreshing…';if(!left)$('qrImage').replaceChildren();}tick();timer=setInterval(tick,200);refresh=setTimeout(rotate,Math.max(250,end-performance.now()+600));}catch(e){if(stopped)return;$('qrImage').replaceChildren();$('qrTimer').textContent=e.message;refresh=setTimeout(rotate,3000);}}
+  async function rotate(){try{var r=await callV5('stationCode',[adminPin,'reception']);if(stopped)return;var u=new URL(location.href);u.search='';u.hash='';u.searchParams.set('qr',r.token);$('qrImage').replaceChildren();new QRCode($('qrImage'),{text:u.href,width:280,height:280,correctLevel:QRCode.CorrectLevel.M});var end=performance.now()+Math.max(0,r.expires-r.now-500);clearInterval(timer);function tick(){var left=Math.max(0,Math.ceil((end-performance.now())/1000));$('qrTimer').textContent=left?'Refresh in '+left+' seconds':'Refreshing…';if(!left)$('qrImage').replaceChildren();}tick();timer=setInterval(tick,200);refresh=setTimeout(rotate,Math.max(250,end-performance.now()+600));}catch(e){if(stopped)return;$('qrImage').replaceChildren();$('qrTimer').textContent=e.message;refresh=setTimeout(rotate,3000);}}
   rotate();
 }
 async function employeePage(){
   document.querySelector('.app').style.display='none';var q=new URLSearchParams(location.search),qr=q.get('qr'),backend=q.get('backend');
-  if(/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(backend||'')) scriptUrl=backend;
+  scriptUrl=DEFAULT_SCRIPT_URL; // Never trust a backend supplied by a scanned URL.
   var panel=document.createElement('section');panel.className='v5panel';panel.innerHTML='<h1>ICAN Staff Attendance</h1><p id="employeeMessage" role="status">Checking session…</p><div id="employeeControls"></div>';document.body.append(panel);
-  var msg=$('employeeMessage'),controls=$('employeeControls'),session=localStorage.getItem('ican_employee_session')||'';
-  function login(){controls.innerHTML='<label for="employeeCode">Personal access code</label><input id="employeeCode" type="password" autocomplete="off"><button class="btn btn-filled" id="employeeLogin">Sign in</button>'; $('employeeLogin').onclick=async function(){this.disabled=true;try{var r=await callV5('employeeLogin',[$('employeeCode').value.trim(),qr]);session=r.session;localStorage.setItem('ican_employee_session',session);await status();}catch(e){msg.textContent=e.message;this.disabled=false;}};}
-  async function status(){var r=await callV5('employeeStatus',[session,qr]);msg.textContent='Welcome, '+r.name;var action=r.state==='In'?'Out':'In';controls.innerHTML='<p>Current status: '+(r.state==='In'?'On site':'Off site')+'</p><button class="btn btn-filled" id="employeePunch">Clock '+action.toUpperCase()+'</button><button class="btn btn-tonal" id="employeeLogout">Sign out of account</button>'; $('employeeLogout').onclick=function(){localStorage.removeItem('ican_employee_session');session='';login();};$('employeePunch').onclick=async function(){this.disabled=true;try{var x=await callV5('employeePunch',[session,qr,action,crypto.randomUUID()]);msg.textContent='Successfully clocked '+x.action.toUpperCase()+' at '+x.time;controls.replaceChildren();}catch(e){msg.textContent=e.message;this.disabled=false;}};}
-  if(!session){msg.textContent='Sign in with your personal access code. If the QR expires, scan again.';login();}else try{await status();}catch(e){msg.textContent=e.message;if(/session|revoked/i.test(e.message)){localStorage.removeItem('ican_employee_session');login();}}
+  var msg=$('employeeMessage'),controls=$('employeeControls'),session=localStorage.getItem('ican_google_session_v51')||'';
+  async function login(){
+    controls.replaceChildren(); msg.textContent='Sign in with your authorised Google account.';
+    try {var cfg=await callV5('googleConfig',[]);
+      if(!window.google?.accounts?.id) throw Error('Google Sign-In is loading. Reload this page.');
+      google.accounts.id.initialize({client_id:cfg.clientId,auto_select:false,callback:async function(result){
+        try{var r=await callV5('googleLogin',[result.credential]);session=r.session;localStorage.setItem('ican_google_session_v51',session);controls.replaceChildren();await status();}
+        catch(e){msg.textContent=e.message;}
+      }});
+      google.accounts.id.renderButton(controls,{theme:'outline',size:'large',text:'continue_with'});
+    }catch(e){msg.textContent=e.message;}
+  }
+  async function status(){var r=await callV5('employeeStatus',[session,qr]);msg.textContent='Welcome, '+r.name;var action=r.state==='In'?'Out':'In';controls.innerHTML='<p>Current status: '+(r.state==='In'?'On site':'Off site')+'</p><button class="btn btn-filled" id="employeePunch">Clock '+action.toUpperCase()+'</button><button class="btn btn-tonal" id="employeeLogout">Sign out of account</button>'; $('employeeLogout').onclick=async function(){try{await callV5('employeeLogout',[session]);localStorage.removeItem('ican_google_session_v51');session='';login();}catch(e){msg.textContent=e.message;}};$('employeePunch').onclick=async function(){this.disabled=true;try{var x=await callV5('employeePunch',[session,qr,action,crypto.randomUUID()]);msg.textContent='Successfully clocked '+x.action.toUpperCase()+' at '+x.time;controls.replaceChildren();}catch(e){msg.textContent=e.message;this.disabled=false;}};}
+  if(!session){msg.textContent='Sign in with Google. If the QR expires, scan again.';login();}else try{await status();}catch(e){msg.textContent=e.message;if(/session|revoked|not authorised|not registered/i.test(e.message)){localStorage.removeItem('ican_google_session_v51');login();}}
 }
 </script>
 </body>
