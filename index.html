@@ -342,6 +342,22 @@ button:active{transform:scale(.98)}
 #staffProfile,.directory-text .staff-hours{display:block;white-space:pre-line;overflow-wrap:anywhere;line-height:1.45}
 #staffProfile{font-size:14px;text-align:left}
 #empList button:has(.staff-hours){height:auto;white-space:normal}
+</style><style>
+.btn.liquid{position:relative;isolation:isolate;overflow:hidden;opacity:1!important;transition:background-color .2s}
+.btn.liquid::before{content:"";position:absolute;z-index:-1;inset:0;background:currentColor;opacity:.19;
+  clip-path:polygon(0 100%,100% 100%,100% 100%,0 100%);animation:liquidRise 1.6s ease-out forwards,liquidWave 1.4s 1.6s ease-in-out infinite alternate}
+@keyframes liquidRise{
+  from{clip-path:polygon(0 100%,40% 94%,75% 100%,100% 95%,100% 100%,0 100%)}
+  to{clip-path:polygon(0 38%,40% 28%,75% 36%,100% 30%,100% 100%,0 100%)}
+}
+@keyframes liquidWave{
+  from{clip-path:polygon(0 38%,40% 28%,75% 36%,100% 30%,100% 100%,0 100%)}
+  to{clip-path:polygon(0 19%,40% 34%,75% 22%,100% 35%,100% 100%,0 100%)}
+}
+.btn.liquid.finished{background:#08784f!important;color:transparent!important}
+.btn.liquid.finished::before{animation:none}
+.btn.liquid.finished::after{content:"";position:absolute;inset:0;margin:auto;width:10px;height:20px;border:solid white;border-width:0 3px 3px 0;transform:translateY(-3px) rotate(45deg);animation:confirmPunch .24s ease-out}
+@media(prefers-reduced-motion:reduce){.btn.liquid,.btn.liquid::before,.btn.liquid::after{animation:none!important;transition:none}}
 </style></head>
 <body>
 <div class="app" style="display:none">
@@ -1317,7 +1333,81 @@ function openRegisterImport(reload,note,manual){
     };
   }).catch(e=>{status.textContent=e.message;cancel.textContent='Close';});
 }
-async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><button class="btn btn-filled" id="manualImport">Import staff manually</button><button class="btn btn-tonal" id="importRegister">Import from linked register</button><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><select id="empFilter" aria-label="Filter staff"><option value="all">All employees</option><option value="active">Active accounts</option><option value="archived">Archived accounts</option><option value="register">Register only</option></select><p id="empCount" role="status"></p><div id="empList"></div></section><section class="employee-editor"><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div></section></div>' ;var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';};function profile(e){
+function employeeProgress(button,label){
+  var original=button.textContent;
+  button.disabled=true;
+  button.setAttribute('aria-busy','true');
+  button.classList.add('liquid');
+  button.textContent=label;
+  return {
+    done:async()=>{
+      button.removeAttribute('aria-busy');
+      button.classList.add('finished');
+      button.textContent='Done';
+      await new Promise(resolve=>setTimeout(resolve,850));
+    },
+    reset:()=>{
+      button.classList.remove('liquid','finished');
+      button.removeAttribute('aria-busy');
+      button.textContent=original;
+      button.disabled=false;
+    }
+  };
+}
+async function confirmEmployeeRemoval(target,reload,note){
+  var box=document.createElement('dialog');
+  box.className='register-dialog';
+  box.innerHTML='<h2>Delete permanently?</h2><strong></strong><p role="status">Checking records...</p><p>This cannot be undone. The separate School Staff Register stays unchanged. A future import can restore the profile only.</p><label>Type the full name shown above<input type="text" autocomplete="off" style="display:block;width:100%;margin-top:8px;padding:12px"></label><footer><button class="btn btn-tonal">Cancel</button><button class="btn btn-danger" disabled>Delete permanently</button></footer>';
+  box.querySelector('strong').textContent=target.name;
+  var status=box.querySelector('[role=status]'),input=box.querySelector('input');
+  var [cancel,remove]=box.querySelectorAll('button'),saving=false;
+  box.oncancel=e=>{if(saving)e.preventDefault();};
+  box.onclose=()=>box.remove();
+  cancel.onclick=()=>box.close();
+  document.body.append(box);
+  box.showModal();
+  try{
+    var preview=await callV5('previewDeleteEmployee',[adminPin,target]);
+    if(!box.open)return;
+    var key=s=>s.trim().replace(/\s+/g,' ').toLowerCase();
+    var matches=p=>key(p.name)===key(target.name);
+    var local=(await dbAll('punches')).filter(matches);
+    var pending=local.filter(p=>p.syncedFlag!=='yes').length;
+    status.textContent=(target.id?'Deletes the account, PIN and sessions. ':'Register-only entry. ')+
+      preview.profiles+' Staff profiles, '+preview.count+' attendance records and '+pending+' unsynced punches on this device will be erased.';
+    input.oninput=()=>{remove.disabled=input.value!==target.name;};
+    input.oninput();
+    remove.onclick=async()=>{
+      if(saving||input.value!==target.name)return;
+      if(!confirm('Are you sure you want to permanently delete '+target.name+' and all their attendance history?'))return;
+      saving=remove.disabled=cancel.disabled=input.disabled=true;
+      var progress=employeeProgress(remove,'Deleting...');
+      status.textContent='Deleting records...';
+      try{
+        await callV5('deleteEmployee',[adminPin,target,{name:input.value,token:preview.token,expires:preview.expires}]);
+        var checked=progress.done();
+        status.textContent='Employee deleted.';
+        var cleared=await Promise.all(local.map(p=>dbDelete('punches',p.id)));
+        staffList=staffList.filter(n=>key(n)!==key(target.name));
+        serverPunches=serverPunches.filter(p=>!matches(p));
+        dashboardRequest++;
+        $('dashRows').replaceChildren();
+        $('shiftRows').replaceChildren();
+        renderKiosk();
+        await checked;
+        box.close();
+        note.textContent=cleared.every(Boolean)?'Deleted '+target.name+'.':'Deleted from server. Check local storage for remaining punches.';
+        await reload();
+      }catch(e){
+        progress.reset();remove.disabled=true;
+        saving=cancel.disabled=false;
+        status.textContent=e.message+' Close and reload the directory before retrying.';
+      }
+    };
+  }catch(e){status.textContent=e.message;}
+}
+
+async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><button class="btn btn-filled" id="manualImport">Import staff manually</button><button class="btn btn-tonal" id="importRegister">Import from linked register</button><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><select id="empFilter" aria-label="Filter staff"><option value="all">All employees</option><option value="active">Active accounts</option><option value="archived">Archived accounts</option><option value="register">Register only</option></select><p id="empCount" role="status"></p><div id="empList"></div></section><section class="employee-editor"><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div><button class="btn btn-danger" id="empDelete" hidden>Delete permanently</button></section></div>' ;var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';};function profile(e){
    if(!e)return '';
    var roles=(e.position||'').split('\n'),hours=(e.hours||'').split('\n');
    return roles.map((role,i)=>[role,hours[i]].filter(Boolean).join(' - ')).join('\n');
@@ -1326,7 +1416,13 @@ async function manageEmployees(){var panel=document.createElement('section');pan
  $('manualImport').onclick=()=>manualRegister(load,note);
  $('importRegister').onclick=()=>openRegisterImport(load,note);
  $('empFilter').onchange=render;
- function edit(e){$('staffProfile').textContent=profile(e);id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
+ function selectRemoval(e){
+   var button=$('empDelete');
+   button.hidden=!e;
+   button.style.display=e?'':'none';
+   button.onclick=e?()=>confirmEmployeeRemoval({id:e.id||'',name:e.name},async()=>{edit(null);await load();},note):null;
+ }
+ function edit(e){selectRemoval(e);$('staffProfile').textContent=profile(e);id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
  function render(){
    var list=$('empList'),filter=$('empFilter').value,q=$('empSearch').value.trim().toLowerCase();
    var all=staff.concat(unmatched).sort((a,b)=>a.name.localeCompare(b.name));
@@ -1343,6 +1439,7 @@ async function manageEmployees(){var panel=document.createElement('section');pan
      b.innerHTML='<span class="directory-avatar">'+esc(initials(e.name))+'</span><span class="directory-text"><strong>'+esc(e.name)+'</strong><small>'+esc(e.department||'')+(e.id?(e.hasPin?' PIN set':' No PIN'):'')+'</small><small class="staff-hours">'+esc(profile(e))+'</small></span><span class="directory-status">'+label+'</span>';
      b.onclick=()=>{
        edit(e.id?e:null);
+       if(!e.id)selectRemoval(e);
        if(!e.id){
          $('editName').value=e.name;
          $('staffProfile').textContent=profile(e)+'\nCheck for a different spelling before creating an account.';
@@ -1354,7 +1451,27 @@ async function manageEmployees(){var panel=document.createElement('section');pan
    if(!visible.length)list.textContent='No matching employees.';
    list.scrollTop=0;
  }
- async function load(){try{var directory=await callV5('listEmployees',[adminPin]);staff=directory.staff;unmatched=directory.unmatched||[];render();$('issuePins').disabled=false;}catch(e){note.textContent=e.message;}}async function save(revoke,archive){if((revoke||archive)&&!id)return;try{await callV5('saveEmployee',[adminPin,{id:id,name:$('editName').value,department:$('editDept').value,pin:$('editPin').value,active:archive?false:$('editActive').checked,revoke:revoke}]);note.textContent='Saved';edit(null);await load();}catch(e){note.textContent=e.message;}}
+ async function load(){try{var directory=await callV5('listEmployees',[adminPin]);staff=directory.staff;unmatched=directory.unmatched||[];render();$('issuePins').disabled=false;}catch(e){note.textContent=e.message;}}
+ async function save(revoke,archive){
+   if(panel.inert||((revoke||archive)&&!id))return;
+   var button=$(archive?'empArchive':revoke?'empRevoke':'empSave');
+   var progress=employeeProgress(button,archive?'Archiving...':revoke?'Revoking...':'Saving...');
+   panel.inert=true;
+   note.textContent='';
+   try{
+     var current=staff.find(e=>e.id===id);
+     var data=archive||revoke
+       ? {id:id,name:current.name,department:current.department,pin:'',active:archive?false:current.active,revoke:true}
+       : {id:id,name:$('editName').value,department:$('editDept').value,pin:$('editPin').value,active:$('editActive').checked,revoke:false};
+     await callV5('saveEmployee',[adminPin,data]);
+     note.textContent=archive?'Employee archived.':revoke?'Sessions revoked.':'Employee saved.';
+     $('editPin').value='';
+     await Promise.all([progress.done(),load()]);
+     progress.reset();
+     edit(null);
+   }catch(e){progress.reset();note.textContent=e.message;}
+   finally{panel.inert=false;}
+ }
  $('issuePins').onclick=async()=>{
    var mode=$('pinGroup').value;
    var count=staff.filter(e=>e.active&&(mode==='all'||!e.hasPin)).length;

@@ -94,6 +94,8 @@ function doPost(e) {
       case 'previewRegister': requireAdmin(p[0]); out=importRegister(undefined,p[1]); break;
       case 'applyRegister': requireAdmin(p[0]); if(!p[1])throw Error('Preview required'); out=importRegister(p[1],p[2]); break;
       case 'listEmployees': requireAdmin(p[0]); out=staffDirectory(); break;
+      case 'previewDeleteEmployee': requireAdmin(p[0]); out=removeEmployee(p[1]); break;
+      case 'deleteEmployee': requireAdmin(p[0]); if(!p[2])throw Error('Confirmation required'); out=removeEmployee(p[1],p[2]); break;
       case 'saveEmployee': requireAdmin(p[0]); out=saveEmployee(p[1]); break;
       case 'issuePins': requireAdmin(p[0]); out=issuePins(p[1]); break;
       case 'employeeLogout': out = employeeLogout(p[0]); break;
@@ -608,6 +610,62 @@ function staffDirectory(){
   });
   return {ok:true,staff:staff,unmatched:Array.from(profiles.values())};
 }
+// Preview and recheck under the same lock used for punches, edits and imports.
+function removeEmployee(target,confirmation){
+  if(!target||typeof target.name!=='string'||!target.name.trim()||typeof target.id!=='string')
+    throw Error('Select an employee again.');
+  var lock=LockService.getScriptLock();
+  lock.waitLock(20000);
+  try{
+    function key(s){return String(s).trim().replace(/\s+/g,' ').toLowerCase();}
+    var name=target.name, k=key(name), accounts=employeesRaw().filter(e=>key(e.name)===k);
+    var employee=accounts[0];
+    if(target.id ? accounts.length!==1||employee.id!==target.id||employee.name!==name : accounts.length!==0)
+      throw Error('Account changed or name is ambiguous. Reload the directory.');
+    var ss=getSpreadsheet(),staff=getStaffSheet(),log=getSheet();
+    var sessions=ss.getSheetByName('PinSessions'),credentials=ss.getSheetByName('Credentials');
+    function matching(sheet,width,test){
+      if(!sheet||sheet.getLastRow()<2)return [];
+      return sheet.getRange(2,1,sheet.getLastRow()-1,width).getValues()
+        .map((values,i)=>({row:i+2,values:values})).filter(x=>test(x.values));
+    }
+    var profiles=matching(staff,3,r=>key(r[0])===k);
+    if(profiles.length>1||(!employee&&profiles.length!==1)||profiles.some(p=>!p.values[1]&&!p.values[2]&&staff.getRange(p.row,1).getFontWeight()==='bold'))
+      throw Error('Check the matching Staff rows before deleting.');
+    var events=matching(log,8,r=>key(r[3])===k);
+    var codes=matching(credentials,3,r=>key(r[0])===k);
+    var tokens=employee?matching(sessions,4,r=>r[1]===employee.id):[];
+    var digest=sign('remove:'+JSON.stringify([target.id,name,employee,profiles,events,codes,tokens]));
+    if(!confirmation){
+      var expires=Date.now()+120000;
+      return {ok:true,count:events.length,profiles:profiles.length,sessions:tokens.length,
+        expires:expires,token:sign(digest+':'+expires)};
+    }
+    if(confirmation.name!==name||!Number.isFinite(confirmation.expires)||confirmation.expires<=Date.now()||
+       confirmation.token!==sign(digest+':'+confirmation.expires))
+      throw Error('Preview expired or records changed. Review the deletion again.');
+    // Clear only app-owned cells. Other employees' attendance row numbers must stay stable.
+    function clear(sheet,rows,end){
+      if(rows.length)sheet.getRangeList(rows.map(x=>'A'+x.row+':'+end+x.row)).clearContent();
+    }
+    var cache=CacheService.getScriptCache();
+    v7Dirty();
+    cache.remove('v7-roster');
+    try{
+      clear(sessions,tokens,'D');
+      tokens.forEach(t=>cache.remove('v7s:'+t.values[0]));
+      clear(credentials,codes,'C');
+      clear(log,events,'H');
+      clear(staff,profiles,'C');
+      if(employee)empSheet().deleteRow(employee.row);
+      SpreadsheetApp.flush();
+    }finally{cache.remove('v7-roster');}
+    // Leave the index dirty so the next state lookup rebuilds it from the journal.
+    PropertiesService.getScriptProperties().deleteProperty(v7Key(name));
+    return {ok:true};
+  }finally{lock.releaseLock();}
+}
+
 function issuePins(mode){
   if(mode!=='all' && mode!=='missing')throw Error('Choose a PIN group.');
   var lock=LockService.getScriptLock();

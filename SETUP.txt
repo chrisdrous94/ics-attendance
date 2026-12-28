@@ -27,3 +27,6 @@ Deploy the updated code.gs and index.html. The Apps Script deployment owner need
 
 MANUAL IMPORT
 Manage employees > Import staff manually. Paste cells including headers from Sheets or Excel, or choose a CSV/TSV export. Do not paste the raw register into Staff. Name, Position (including Postion in the school) and Working hours can be in any order. Review the preview before applying. Other columns remain in the browser. The linked register option is still available.
+
+PERMANENT EMPLOYEE DELETION
+Select an existing entry in Manage employees. Delete permanently requires typing the displayed name and confirming again within two minutes. It clears matching app attendance history, Staff profile, credentials, sessions and the account, plus punches on this browser. Archive instead to retain history. The separate master register, spreadsheet version history, backups and other devices are unchanged. Reimporting a name can recreate the Staff profile.
