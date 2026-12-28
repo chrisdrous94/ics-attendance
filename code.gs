@@ -223,6 +223,7 @@ function getDashboard(pin, dateStr) {
   var res = getPunchesByDate(dateStr);
   res.settings = getSettings();
   res.staff = getKioskData().staff;
+  res.site = schoolSite();
   return res;
 }
 
@@ -265,8 +266,14 @@ function deletePunch(pin, rowNumber) {
 
 // ---------------------------------------------------------- date/time utils
 // Accepts a Date object, "yyyy-MM-dd", or "dd/MM/yyyy" — returns "yyyy-MM-dd".
+// Spreadsheet date cells repeat across staff. Format each distinct value once per execution.
+var formattedDates=new Map();
 function normDate(v) {
-  if (v instanceof Date) return dateKey(v);
+  if (v instanceof Date) {
+    var ms=v.getTime();
+    if(!formattedDates.has(ms))formattedDates.set(ms,dateKey(v));
+    return formattedDates.get(ms);
+  }
   var s = String(v || '').trim();
   var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (m) return m[1] + '-' + pad(m[2]) + '-' + pad(m[3]);
@@ -345,7 +352,10 @@ function attendanceSnapshot(sheet,name,useId){
 }
 function lastState(name){return v7State(name).state;}
 // A short signed scan grant is independent of the rotating display.
-function beginScan(qr,session){var l=LockService.getScriptLock();l.waitLock(20000);try{return beginScanLocked(qr,session);}finally{l.releaseLock();}}
+function beginScan(qr,session){
+ // A fresh scan only signs a grant. No shared session or attendance state is read.
+ if(!session)return beginScanLocked(qr,session);
+ var l=LockService.getScriptLock();l.waitLock(20000);try{return beginScanLocked(qr,session);}finally{l.releaseLock();}}
 function beginScanLocked(qr,session){
  checkQR(qr); var exp=Date.now()+60000, payload='scan.'+exp+'.'+Utilities.getUuid();
  var result={ok:true,grant:payload+'.'+sign(payload),expires:exp};
@@ -399,7 +409,7 @@ function quickLogin(pin,qr){
  var props=PropertiesService.getScriptProperties(), now=Date.now(), rate=JSON.parse(props.getProperty('QUICK_RATE')||'{"start":0,"count":0}');
  if(now-rate.start>=900000)rate={start:now,count:0};
  if(rate.count>=10)throw Error('Too many incorrect PIN attempts. Use reception or try later.');
- var matches=employeesRaw().filter(e=>e.hash&&e.hash===sign('pin:'+e.id+':'+pin));
+ var matches=employees().filter(e=>e.hash&&e.hash===sign('pin:'+e.id+':'+pin));
  if(matches.length!==1||!matches[0].active){rate.count++;props.setProperty('QUICK_RATE',JSON.stringify(rate));throw Error('PIN not recognised. Ask reception if needed.');}
  var e=matches[0];if(e.until>now)throw Error('PIN locked. Ask reception.');
  var token=Utilities.getUuid()+Utilities.getUuid();
