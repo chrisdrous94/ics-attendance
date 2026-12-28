@@ -75,17 +75,9 @@ function doPost(e) {
       case 'getKioskData':    requireAdmin(p[0]); out = getKioskData();                       break;
       case 'syncPunches':     requireAdmin(p[1]); out = v7Mutation(function(){return appendPunches(p[0]);});                    break;
       case 'getPunchesByDate':requireAdmin(p[1]); out = getPunchesByDate(p[0]);               break;
-      case 'pairStation': {
+      case 'tabletSettings':
         requireAdmin(p[0]);
-        var key=Utilities.getUuid()+Utilities.getUuid();
-        PropertiesService.getScriptProperties().setProperty('RECEPTION_HASH',sign('station:'+key));
-        out={ok:true,key:key};
-        break;
-      }
-      case 'revokeStation':
-        requireAdmin(p[0]);
-        PropertiesService.getScriptProperties().deleteProperty('RECEPTION_HASH');
-        out={ok:true};
+        out=tabletSettings(p[1],p[2],p[3],p[4]);
         break;
       case 'stationCode': out = stationCode(p[0],p[1]); break;
       case 'beginScan': out=beginScan(p[0],p[1]); break;
@@ -97,7 +89,7 @@ function doPost(e) {
       case 'previewDeleteEmployee': requireAdmin(p[0]); out=removeEmployee(p[1]); break;
       case 'deleteEmployee': requireAdmin(p[0]); if(!p[2])throw Error('Confirmation required'); out=removeEmployee(p[1],p[2]); break;
       case 'saveEmployee': requireAdmin(p[0]); out=saveEmployee(p[1]); break;
-      case 'issuePins': requireAdmin(p[0]); out=issuePins(p[1]); break;
+      case 'issuePins': requireAdmin(p[0]); out=issuePins(p[1],p[2]); break;
       case 'employeeLogout': out = employeeLogout(p[0]); break;
       case 'employeeStatus': out = employeeStatus(p[0],p[1]); break;
       case 'schoolSite':
@@ -411,23 +403,48 @@ function issueEmployeeCode(){
   for(var i=1;i<rows.length;i++) if(rows[i][0]===name) sh.getRange(i+1,3).setValue(false);
   sh.appendRow([name,sign('employee:'+code),true]); Logger.log(code);
 }
+// Keep the original display credential in slot 1 so existing reception tablets stay paired.
+var tabletProperties=['RECEPTION_HASH','RECEPTION_HASH_2'];
+function tabletSettings(key,action,slot,version){
+  var lock=LockService.getScriptLock();
+  lock.waitLock(10000);
+  try{
+    var props=PropertiesService.getScriptProperties();
+    var hashes=tabletProperties.map(p=>props.getProperty(p));
+    var current=key?hashes.indexOf(sign('station:'+key))+1:0;
+    var revision=sign('tablets:'+JSON.stringify(hashes));
+    if(action==='list')return {ok:true,current:current,paired:hashes.map(Boolean),version:revision};
+    if(version!==revision)throw Error('Tablet settings changed. Close and reopen QR tablets.');
+    if(slot!==1&&slot!==2)throw Error('Select tablet 1 or 2.');
+    var property=tabletProperties[slot-1];
+    if(action==='disable'){
+      props.deleteProperty(property);
+      return {ok:true};
+    }
+    if(action!=='pair'||current)throw Error('Disable this browser before pairing it again.');
+    var newKey=Utilities.getUuid()+Utilities.getUuid();
+    props.setProperty(property,sign('station:'+newKey));
+    return {ok:true,key:newKey};
+  }finally{lock.releaseLock();}
+}
 function stationCode(key,station){
-  var hash=PropertiesService.getScriptProperties().getProperty('RECEPTION_HASH');
-  if(station!=='reception'||!hash||typeof key!=='string'||sign('station:'+key)!==hash)
-    throw Error('Station disabled');
-  var expires=Date.now()+30000, payload=station+'.'+expires;
-  return {ok:true,token:payload+'.'+sign(payload),expires:expires,now:Date.now()};
+  if(station!=='reception'||typeof key!=='string'||!key)throw Error('Station disabled');
+  var props=PropertiesService.getScriptProperties(),hash=sign('station:'+key);
+  var slot=tabletProperties.findIndex(p=>props.getProperty(p)===hash)+1;
+  if(!slot)throw Error('Station disabled');
+  var now=Date.now(),expires=now+30000,payload=(slot===1?'reception':'reception2')+'.'+expires;
+  return {ok:true,slot:slot,token:payload+'.'+sign(payload),expires:expires,now:now};
 }
 function checkQR(token){
   var a=String(token||'').split('.'), exp=Number(a[1]);
-  if(a.length!==3||a[0]!=='reception'||!Number.isFinite(exp)||exp+15000<=Date.now()||exp>Date.now()+30000||sign(a[0]+'.'+a[1])!==a[2]) throw Error('QR expired or invalid. Scan again.');
+  if(a.length!==3||!['reception','reception2'].includes(a[0])||!Number.isFinite(exp)||exp+15000<=Date.now()||exp>Date.now()+30000||sign(a[0]+'.'+a[1])!==a[2]) throw Error('QR expired or invalid. Scan again.');
 }
 
 function empSheet(){var s=getSpreadsheet().getSheetByName('EmployeesV52');if(!s)throw Error('Run setupV52');return s;}
 function employeesRaw(){return empSheet().getDataRange().getValues().slice(1).map((r,i)=>({row:i+2,id:String(r[0]),name:String(r[1]),department:String(r[2]),active:r[3]===true,hash:String(r[4]),version:String(r[5]),fails:Number(r[6])||0,until:Number(r[7])||0}));}
 function setupV52(){setupV5();var ss=getSpreadsheet(),sh=ss.getSheetByName('EmployeesV52')||ss.insertSheet('EmployeesV52');if(!sh.getLastRow()){sh.appendRow(['ID','Name','Department','Active','PIN hash','Credential version','Failures','Locked until']);legacyKioskData().staff.forEach(n=>sh.appendRow([Utilities.getUuid(),n,'',true,'',Utilities.getUuid(),0,0]));}var se=ss.getSheetByName('PinSessions')||ss.insertSheet('PinSessions');if(!se.getLastRow())se.appendRow(['Hash','Employee ID','Version','Expires']);}
 function getKioskData(){return {ok:true,staff:employees().filter(x=>x.active).map(x=>x.name).sort(),settings:getSettings()};}
-function saveEmployee(v){var lock=LockService.getScriptLock();lock.waitLock(20000);try{var all=employeesRaw(),old=all.find(x=>x.id===v.id),name=String(v.name||'').trim(),dept=String(v.department||'').trim(),pin=String(v.pin||'');if(v.id&&!old)throw Error('Employee not found');if(!name||name.length>120||dept.length>120||/^[=+@-]/.test(name)||/^[=+@-]/.test(dept))throw Error('Invalid name or department');if(all.some(x=>x.id!==v.id&&x.name.toLowerCase()===name.toLowerCase()))throw Error('Name already exists');if(pin&&!/^\d{4}$/.test(pin))throw Error('Enter exactly four digits');if(pin&&all.some(x=>x.id!==v.id&&x.hash===sign('pin:'+x.id+':'+pin)))throw Error('PIN already assigned. Choose another.');var id=old?old.id:Utilities.getUuid(),hash=pin?sign('pin:'+id+':'+pin):old?old.hash:'',version=(!old||pin||!v.active||v.revoke)?Utilities.getUuid():old.version;var sh=empSheet();v7Dirty();CacheService.getScriptCache().remove("v7-roster");if(old&&old.name!==name){var a=getSheet(),last=a.getLastRow();if(last>1){var range=a.getRange(2,4,last-1,1),vals=range.getValues();vals.forEach(r=>{if(r[0]===old.name)r[0]=name;});range.setValues(vals);}}var row=[id,name,dept,v.active===true,hash,version,pin?0:old?old.fails:0,pin?0:old?old.until:0];if(old)sh.getRange(old.row,1,1,8).setValues([row]);else sh.appendRow(row);SpreadsheetApp.flush();v7Rebuild();return {ok:true};}finally{lock.releaseLock();}}
+function saveEmployee(v){var lock=LockService.getScriptLock();lock.waitLock(20000);try{var all=employeesRaw(),old=all.find(x=>x.id===v.id),name=String(v.name||'').trim(),dept=String(v.department||'').trim(),pin=String(v.pin||'');if(v.id&&!old)throw Error('Employee not found');if(!name||name.length>120||dept.length>120||/^[=+@-]/.test(name)||/^[=+@-]/.test(dept))throw Error('Invalid name or department');if(all.some(x=>x.id!==v.id&&x.name.toLowerCase()===name.toLowerCase()))throw Error('Name already exists');if(pin&&!/^\d{4}$/.test(pin))throw Error('Enter exactly four digits');if(pin&&all.some(x=>x.id!==v.id&&x.hash===sign('pin:'+x.id+':'+pin)))throw Error('PIN already assigned. Choose another.');var id=old?old.id:Utilities.getUuid(),hash=pin?sign('pin:'+id+':'+pin):old?old.hash:'',version=(!old||pin)?Utilities.getUuid():(!v.active||v.revoke)?renewVersion(old.version):old.version;var sh=empSheet();v7Dirty();CacheService.getScriptCache().remove("v7-roster");if(old&&old.name!==name){var a=getSheet(),last=a.getLastRow();if(last>1){var range=a.getRange(2,4,last-1,1),vals=range.getValues();vals.forEach(r=>{if(r[0]===old.name)r[0]=name;});range.setValues(vals);}}var row=[id,name,dept,v.active===true,hash,version,pin?0:old?old.fails:0,pin?0:old?old.until:0];if(old)sh.getRange(old.row,1,1,8).setValues([row]);else sh.appendRow(row);SpreadsheetApp.flush();v7Rebuild();return {ok:true};}finally{lock.releaseLock();}}
 function pinLogin(id,pin,qr){checkQR(qr);var lock=LockService.getScriptLock();lock.waitLock(20000);try{var e=employees().find(x=>x.id===id&&x.active&&x.hash);if(!e)throw Error('Invalid employee or PIN');if(e.until>Date.now())throw Error('Too many attempts. Try again in 15 minutes.');if(!/^\d{4}$/.test(String(pin))||sign('pin:'+id+':'+pin)!==e.hash){var n=e.until?1:e.fails+1;empSheet().getRange(e.row,7,1,2).setValues([[n,n>=5?Date.now()+900000:0]]);throw Error('Invalid employee or PIN');}empSheet().getRange(e.row,7,1,2).setValues([[0,0]]);var token=Utilities.getUuid()+Utilities.getUuid();getSpreadsheet().getSheetByName('PinSessions').appendRow([sign('session:'+token),id,e.version,Date.now()+7*86400000]);return {ok:true,session:token};}finally{lock.releaseLock();}}
 function employeeName(token){
  if(typeof token!=='string'||!token||token.length>150)throw Error('Session expired');
@@ -606,7 +623,7 @@ function staffDirectory(){
     var k=key(e.name), p=profiles.get(k)||{};
     profiles.delete(k);
     return {id:e.id,name:e.name,department:e.department,active:e.active,hasPin:!!e.hash,
-      position:p.position||'',hours:p.hours||''};
+      position:p.position||'',hours:p.hours||'',printable:!!e.hash&&!!pinSeed(e.version)};
   });
   return {ok:true,staff:staff,unmatched:Array.from(profiles.values())};
 }
@@ -666,28 +683,53 @@ function removeEmployee(target,confirmation){
   }finally{lock.releaseLock();}
 }
 
-function issuePins(mode){
-  if(mode!=='all' && mode!=='missing')throw Error('Choose a PIN group.');
+// Generated PINs use a random seed and a server-only secret. The session
+// revision rotates independently, so signing out a device keeps the PIN.
+function pinSeed(version){
+  var parts=String(version).split('.');
+  return parts.length===3&&parts[0]==='print1'?parts[1]:'';
+}
+function renewVersion(version){
+  var seed=pinSeed(version);
+  return (seed?'print1.'+seed+'.':'')+Utilities.getUuid();
+}
+function generatedPin(id,seed){
+  var bytes=Utilities.computeHmacSha256Signature('staff-slip:'+id+':'+seed,secret());
+  var n=0;
+  for(var i=0;i<4;i++)n=n*256+(bytes[i]&255);
+  return n>=4294960000?null:String(n%10000).padStart(4,'0');
+}
+function issuePins(mode,ids){
+  var selected=mode==='selected'||mode==='reprint';
+  if(!selected&&mode!=='all' && mode!=='missing')throw Error('Choose a PIN group.');
   var lock=LockService.getScriptLock();
   lock.waitLock(20000);
   try{
     var staff=employeesRaw(), existing=staff.filter(e=>e.hash);
-    var targets=staff.filter(e=>e.active && (mode==='all'||!e.hash));
+    if(selected&&(!Array.isArray(ids)||!ids.length||ids.some(id=>typeof id!=='string'||!id)))
+      throw Error('Select at least one active employee.');
+    var targets=staff.filter(e=>e.active && (selected?ids.includes(e.id):mode==='all'||!e.hash));
+    if(selected&&(targets.length!==ids.length||new Set(ids).size!==ids.length))
+      throw Error('Selection changed. Reopen the directory and select active employees.');
+    if(mode==='reprint'){
+      return {ok:true,slips:targets.map(e=>{
+        var seed=pinSeed(e.version),pin=seed&&generatedPin(e.id,seed);
+        if(!pin||sign('pin:'+e.id+':'+pin)!==e.hash)
+          throw Error('A selected PIN cannot be reprinted. No PINs changed.');
+        return {name:e.name,department:e.department,pin:pin};
+      })};
+    }
     if(!targets.length)return {ok:true,slips:[]};
     if(existing.length+targets.length>10000)throw Error('Not enough unused four-digit PINs.');
-    var tried=new Set(), slips=[];
+    var assigned=new Set(), slips=[];
     targets.forEach(function(e){
-      var pin;
-      // Draw without replacement and exclude existing PINs, including archived accounts.
-      while(true){
-        var n=parseInt(Utilities.getUuid().slice(0,8),16);
-        if(n>=4294960000)continue;
-        pin=String(n%10000).padStart(4,'0');
-        if(tried.has(pin))continue;
-        tried.add(pin);
-        if(!existing.some(x=>x.hash===sign('pin:'+x.id+':'+pin)))break;
-      }
-      e.next=[sign('pin:'+e.id+':'+pin),Utilities.getUuid(),0,0];
+      var pin,seed;
+      do{
+        seed=Utilities.getUuid();
+        pin=generatedPin(e.id,seed);
+      }while(!pin||assigned.has(pin)||existing.some(x=>x.hash===sign('pin:'+x.id+':'+pin)));
+      assigned.add(pin);
+      e.next=[sign('pin:'+e.id+':'+pin),'print1.'+seed+'.'+Utilities.getUuid(),0,0];
       slips.push({name:e.name,department:e.department,pin:pin});
     });
     // Commit credentials together. Only hashes and new session versions go into the sheet.

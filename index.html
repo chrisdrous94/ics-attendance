@@ -370,6 +370,13 @@ button:active{transform:scale(.98)}
 .employee-editor{scroll-margin:12px}
 @media(max-width:799px){#empBack{display:inline-flex;margin:0 0 12px}.management-panel #empList{max-height:52dvh}}
 @media(min-width:800px) and (min-height:760px){.employee-editor{position:sticky;top:12px}}
+</style><style>
+.pin-picker .register-body{max-height:40dvh}
+.pin-picker input[type=search]{width:100%;padding:12px;border:1px solid var(--outline);border-radius:12px;margin:12px 0}
+.pin-picker label:not([hidden]){display:flex;align-items:center;gap:14px;padding:10px;cursor:pointer;border-bottom:1px solid var(--outline-var)}
+.pin-picker label:has(:checked){background:var(--secondary-container);color:var(--on-secondary-container)}
+.pin-picker input[type=checkbox]{width:20px;height:20px;accent-color:var(--primary);flex-shrink:0}
+.pin-picker small{display:block}
 </style></head>
 <body>
 <div class="app" style="display:none">
@@ -1065,34 +1072,61 @@ async function protectedEntry(){
  async function unlock(pin){if(unlocking)return;unlocking=true;var note=$('gateError');note.textContent='Checking…';$('gateGo').disabled=true;$('gateGo').setAttribute('aria-busy','true');try{if(!scriptUrl){throw Error('Server URL is missing. Configure DEFAULT_SCRIPT_URL in index.html.');}var r=await api('getDashboard',[pin,todayKey()]);if(!r||!r.ok)throw Error('Access denied or connection unavailable.');adminPin=pin;stop();panel.remove();document.querySelector('.app').style.display='';startProtected(r);}catch(e){adminPin='';sessionStorage.removeItem('ican_pin');note.textContent=e.message;panel.querySelector('details').open=true;}finally{unlocking=false;if($('gateGo')){$('gateGo').disabled=false;$('gateGo').removeAttribute('aria-busy');}}}
  $('gateForm').onsubmit=function(e){e.preventDefault();unlock($('gatePin').value);};
 }
+async function manageTablets(){
+  var dialog=document.createElement('dialog');
+  dialog.className='register-dialog';
+  dialog.innerHTML='<h2>QR tablets</h2><p>Open this menu on each school tablet to pair its browser. Both use the same school location and staff accounts.</p><div class="tablet-list"></div><p role="status">Checking tablets...</p><footer><button class="btn btn-tonal">Close</button></footer>';
+  document.body.append(dialog);
+  var list=dialog.querySelector('.tablet-list'),note=dialog.querySelector('[role=status]'),close=dialog.querySelector('footer button');
+  var key=localStorage.getItem('receptionKey')||'',busy=false;
+  close.onclick=()=>dialog.close();
+  dialog.oncancel=e=>{if(busy)e.preventDefault();};
+  dialog.onclose=()=>dialog.remove();
+  dialog.showModal();
+  try{
+    var state=await callV5('tabletSettings',[adminPin,key,'list']);
+    if(!dialog.open)return;
+    note.textContent=state.current?'This browser is already paired. Use the other tablet to pair its browser.':'Pairing locks admin access and opens the QR display.';
+    state.paired.forEach((paired,i)=>{
+      var slot=i+1,row=document.createElement('div'),label=document.createElement('strong');
+      label.textContent='Tablet '+slot+' - '+(state.current===slot?'This browser':paired?'Paired':'Available');
+      row.className='pin-tools';
+      row.append(label);
+      function add(action,title){
+        var b=document.createElement('button');
+        b.className='btn '+(action==='disable'?'btn-danger':'btn-filled');
+        b.textContent=title;
+        b.onclick=async()=>{
+          if(busy)return;
+          var prompt=action==='disable'?'Disable tablet '+slot+'?':(paired?'Replace tablet '+slot+' and disconnect its previous browser?':'Pair this browser as tablet '+slot+'?');
+          if(!confirm(prompt+' Tablet '+(3-slot)+' will be unchanged.'))return;
+          busy=true;close.disabled=true;
+          var progress=employeeProgress(b,action==='pair'?'Pairing...':'Disabling...');
+          try{
+            var result=await callV5('tabletSettings',[adminPin,key,action,slot,state.version]);
+            if(action==='pair')localStorage.setItem('receptionKey',result.key);
+            else if(state.current===slot)localStorage.removeItem('receptionKey');
+            await progress.done();
+            if(action==='pair'||state.current===slot)location.reload();
+            else {dialog.close();snack('Tablet '+slot+' disabled.','good');}
+          }catch(e){note.textContent=e.message;progress.reset();busy=close.disabled=false;}
+        };
+        row.append(b);
+      }
+      if(!state.current)add('pair',paired?'Replace tablet '+slot:'Pair tablet '+slot);
+      if(paired)add('disable','Disable tablet '+slot);
+      list.append(row);
+    });
+  }catch(e){note.textContent=e.message;}
+}
 function startProtected(initial){
   boot(initial);
   bindLocation(initial);
   var bar=document.createElement('div');bar.className='workspace-actions';
   var btn=document.createElement('button');
   btn.className='btn btn-filled';
-  btn.textContent=localStorage.getItem('receptionKey')?'Lock & show QR':'Set up reception QR';
-  btn.onclick=async function(){
-    if(localStorage.getItem('receptionKey')) return location.reload();
-    if(!confirm('Make this browser the only reception display? This replaces any previous display and locks admin access.')) return;
-    try{
-      btn.disabled=true;
-      var result=await callV5('pairStation',[adminPin]);
-      localStorage.setItem('receptionKey',result.key);
-      location.reload();
-    }catch(e){snack(e.message,'err');btn.disabled=false;}
-  };
-  var revoke=document.createElement('button');
-  revoke.className='btn btn-tonal';
-  revoke.textContent='Disable reception QR';
-  revoke.onclick=async function(){
-    if(!confirm('Stop issuing codes to the current reception display?')) return;
-    try{
-      await callV5('revokeStation',[adminPin]);
-      localStorage.removeItem('receptionKey');
-      location.reload();
-    }catch(e){snack(e.message,'err');}
-  };
+  btn.textContent='QR tablets';
+  btn.onclick=manageTablets;
   var idle;
   function resetIdle(){
     clearTimeout(idle);
@@ -1102,7 +1136,13 @@ function startProtected(initial){
   resetIdle();
   window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
   var manage=document.createElement('button');manage.className='btn btn-tonal';manage.textContent='Manage employees';manage.onclick=()=>manageEmployees();
-  bar.append(btn,manage,revoke);document.querySelector('.clock-strip').after(bar);
+  bar.append(btn,manage);
+  if(localStorage.getItem('receptionKey')){
+    var display=document.createElement('button');
+    display.className='btn btn-tonal';display.textContent='Lock & show QR';
+    display.onclick=()=>location.reload();bar.append(display);
+  }
+  document.querySelector('.clock-strip').after(bar);
   $('globalLock').onclick=()=>{adminPin='';sessionStorage.removeItem('ican_pin');location.reload();};
 }
 var installEvent=null;
@@ -1132,7 +1172,7 @@ function stationPage(key){
       box.replaceChildren(next);box.hidden=false;
       function tick(){
         var left=Math.max(0,Math.ceil((end-performance.now())/1000));
-        status.textContent=left?'Scan to clock in or out - '+left+'s':'Refreshing...';
+        status.textContent=left?'Tablet '+(r.slot||1)+' - Scan to clock in or out - '+left+'s':'Refreshing...';
         if(!left)clear();
       }
       timer=setInterval(tick,250);tick();
@@ -1217,12 +1257,64 @@ async function employeePage(){
     grant=r.grant;
     if(r.name){show(r);}else if(session){localStorage.removeItem('ican_pin_session_v52');session='';login();}}catch(e){error(e);c.innerHTML='<button class="quick-primary" id="retryQuick">Retry connection</button>';$('retryQuick').onclick=start;}}start();
 }
-function previewPins(slips,panel,refresh){
+function selectedSlips(staff,panel,render,load){
+  var box=document.createElement('dialog');
+  box.className='register-dialog pin-picker';
+  box.innerHTML='<h2>Print selected PINs</h2><p>Reprinting keeps the same PIN and sessions. Older or manually entered PINs need a one-time replacement.</p><input type="search" aria-label="Search active employees" placeholder="Search active employees"><div class="register-body"></div><p role="status"></p><footer><button class="btn btn-tonal">Cancel</button><button class="btn btn-danger">Issue new PINs</button><button class="btn btn-filled">Reprint PINs</button></footer>';
+  document.body.append(box);
+  var list=box.querySelector('.register-body'),search=box.querySelector('input'),status=box.querySelector('[role=status]');
+  var [cancel,replace,reprint]=box.querySelectorAll('button'),busy=false;
+  var active=staff.filter(e=>e.active).sort((a,b)=>a.name.localeCompare(b.name));
+  var chosen=new Set();
+  function update(){
+    var unavailable=Array.from(chosen).filter(e=>!e.printable).length;
+    status.textContent=chosen.size+' selected'+(unavailable?' | '+unavailable+' need a new PIN':'');
+    reprint.disabled=!chosen.size||!!unavailable;
+    replace.disabled=!chosen.size;
+  }
+  active.forEach(e=>{
+    var row=document.createElement('label'),check=document.createElement('input'),label=document.createElement('span'),hint=document.createElement('small');
+    check.type='checkbox';
+    check.onchange=()=>{if(check.checked)chosen.add(e);else chosen.delete(e);update();};
+    label.textContent=e.name;
+    hint.textContent=[e.department,e.printable?'Ready to reprint':e.hasPin?'Replacement required':'No PIN'].filter(Boolean).join(' - ');
+    label.append(hint);row.append(check,label);list.append(row);
+  });
+  search.oninput=()=>Array.from(list.children).forEach((row,i)=>{
+    row.hidden=!(active[i].name+' '+active[i].department).toLowerCase().includes(search.value.trim().toLowerCase());
+  });
+  box.oncancel=e=>{if(busy)e.preventDefault();};
+  box.onclose=()=>box.remove();
+  cancel.onclick=()=>box.close();
+  async function submit(mode,button){
+    if(busy||!chosen.size)return;
+    var selected=Array.from(chosen);
+    if(mode==='selected'&&!confirm('Issue new PINs and sign out ONLY these employees? Their previous PINs will stop working.\n\n'+selected.map(e=>e.name).join('\n')))return;
+    busy=true;
+    Array.from(box.querySelectorAll('button,input')).forEach(el=>el.disabled=true);
+    var progress=employeeProgress(button,mode==='reprint'?'Preparing...':'Issuing...');
+    try{
+      var result=await callV5('issuePins',[adminPin,mode,selected.map(e=>e.id)]);
+      box.close();
+      previewPins(result.slips,panel,render,mode==='reprint');
+      if(mode==='selected'){ $('editPin').value='';await load(); }
+    }catch(e){
+      busy=false;progress.reset();
+      Array.from(box.querySelectorAll('button,input')).forEach(el=>el.disabled=false);
+      update();status.textContent=e.message;
+    }
+  }
+  replace.onclick=()=>submit('selected',replace);
+  reprint.onclick=()=>submit('reprint',reprint);
+  update();box.showModal();
+}
+
+function previewPins(slips,panel,refresh,reprint=false){
   var previousY=window.scrollY,previousList=$('empList').scrollTop;
   var preview=document.createElement('main');
   preview.className='pin-preview';
   preview.innerHTML='<h1>Staff PIN slips</h1><p role="status"></p><div class="slip-actions"><button class="btn btn-filled" id="printPins">Print slips</button><button class="btn btn-tonal" id="closePins">Close and clear</button></div>';
-  preview.querySelector('p').textContent=slips.length+' PINs issued. Print before closing or the five-minute admin lock. Keep these slips private.';
+  preview.querySelector('p').textContent=slips.length+(reprint?' slips ready. PINs unchanged.':' new PINs issued.')+' Keep these slips private.';
   var page;
   slips.sort((a,b)=>a.department.localeCompare(b.department)||a.name.localeCompare(b.name));
   slips.forEach((staff,i)=>{
@@ -1245,7 +1337,7 @@ function previewPins(slips,panel,refresh){
   window.scrollTo(0,0);
   $('printPins').onclick=()=>window.print();
   $('closePins').onclick=()=>{
-    if(!confirm('Clear these slips? You cannot reopen them. The new PINs will stay active.'))return;
+    if(!confirm('Clear this preview? The PINs will stay active.'))return;
     preview.replaceChildren();
     preview.remove();
     document.body.classList.remove('print-pins');
@@ -1435,7 +1527,7 @@ async function confirmEmployeeRemoval(target,reload,note){
 }
 
 var directoryView={query:'',filter:'all',top:0,page:0};
-async function manageEmployees(){var originY=window.scrollY;var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><button class="btn btn-filled" id="manualImport">Import staff manually</button><button class="btn btn-tonal" id="importRegister">Import from linked register</button><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><select id="empFilter" aria-label="Filter staff"><option value="all">All employees</option><option value="active">Active accounts</option><option value="archived">Archived accounts</option><option value="register">Register only</option></select><div class="directory-head"><p id="empCount" role="status">Loading employees...</p><button id="empReset" class="btn btn-tonal" hidden>Clear</button></div><div id="empList"></div></section><section class="employee-editor"><button class="btn btn-tonal" id="empBack">Back to directory</button><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div><button class="btn btn-danger" id="empDelete" hidden>Delete permanently</button></section></div>' ;var id='',staff=[],note=$('empNote');
+async function manageEmployees(){var originY=window.scrollY;var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><button class="btn btn-filled" id="manualImport">Import staff manually</button><button class="btn btn-tonal" id="importRegister">Import from linked register</button><button class="btn btn-tonal" id="selectedPins" disabled>Print selected PINs</button><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><select id="empFilter" aria-label="Filter staff"><option value="all">All employees</option><option value="active">Active accounts</option><option value="archived">Archived accounts</option><option value="register">Register only</option></select><div class="directory-head"><p id="empCount" role="status">Loading employees...</p><button id="empReset" class="btn btn-tonal" hidden>Clear</button></div><div id="empList"></div></section><section class="employee-editor"><button class="btn btn-tonal" id="empBack">Back to directory</button><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div><button class="btn btn-danger" id="empDelete" hidden>Delete permanently</button></section></div>' ;var id='',staff=[],note=$('empNote');
  window.scrollTo(0,0);
  var list=$('empList'),search=$('empSearch'),filterBox=$('empFilter'),editor=panel.querySelector('.employee-editor');
  var selected='',lastIndex=0,loaded=false;
@@ -1537,7 +1629,7 @@ async function manageEmployees(){var originY=window.scrollY;var panel=document.c
    staff=directory.staff;unmatched=directory.unmatched||[];
    staffList=staff.filter(e=>e.active).map(e=>e.name).sort((a,b)=>a.localeCompare(b));
    if(!document.body.classList.contains('print-pins'))render();
-   renderKiosk();$('issuePins').disabled=false;}catch(e){note.textContent=e.message;}}
+   renderKiosk();$('issuePins').disabled=false;$('selectedPins').disabled=false;}catch(e){note.textContent=e.message;}}
  async function save(revoke,archive){
    if(panel.inert||((revoke||archive)&&!id))return;
    var button=$(archive?'empArchive':revoke?'empRevoke':'empSave');
@@ -1562,6 +1654,7 @@ async function manageEmployees(){var originY=window.scrollY;var panel=document.c
    }catch(e){progress.reset();note.textContent=e.message;}
    finally{panel.inert=false;}
  }
+ $('selectedPins').onclick=()=>selectedSlips(staff,panel,render,load);
  $('issuePins').onclick=async()=>{
    var mode=$('pinGroup').value;
    var count=staff.filter(e=>e.active&&(mode==='all'||!e.hasPin)).length;
