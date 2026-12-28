@@ -91,8 +91,8 @@ function doPost(e) {
       case 'beginScan': out=beginScan(p[0],p[1]); break;
       case 'quickLogin': out=quickLogin(p[0],p[1]); break;
       
-      case 'previewRegister': requireAdmin(p[0]); out=importRegister(); break;
-      case 'applyRegister': requireAdmin(p[0]); if(!p[1])throw Error('Preview required'); out=importRegister(p[1]); break;
+      case 'previewRegister': requireAdmin(p[0]); out=importRegister(undefined,p[1]); break;
+      case 'applyRegister': requireAdmin(p[0]); if(!p[1])throw Error('Preview required'); out=importRegister(p[1],p[2]); break;
       case 'listEmployees': requireAdmin(p[0]); out=staffDirectory(); break;
       case 'saveEmployee': requireAdmin(p[0]); out=saveEmployee(p[1]); break;
       case 'issuePins': requireAdmin(p[0]); out=issuePins(p[1]); break;
@@ -502,7 +502,7 @@ function registerPlan(source,current,accounts){
   function key(s){return clean(s).toLowerCase();}
   if(!source.length||key(source[0][0])!=='name'||!/^posi?tion( in the school)?$/.test(key(source[0][1]))||key(source[0][2])!=='working hours')
     throw Error('Check register headers in A2, B2 and D2.');
-  if(!current.length||current[0].map(key).join('|')!=='name|position|working hours')
+  if(!current.length||key(current[0][0])!=='name'||!/^posi?tion( in the school)?$/.test(key(current[0][1]))||key(current[0][2])!=='working hours')
     throw Error('Expected Name, Position and Working hours in Staff A1:C1.');
   var people=new Map(), existing=new Map(), accountNames=new Set(accounts.map(e=>key(e.name)));
   var changes=[],missing=[],unlinked=[],incomplete=[],unchanged=0;
@@ -544,23 +544,33 @@ function registerPlan(source,current,accounts){
   return {changes:changes,missing:missing,unlinked:unlinked,incomplete:incomplete,unchanged:unchanged};
 }
 
-function importRegister(token){
+function importRegister(token,manual){
   var lock=LockService.getScriptLock();
   lock.waitLock(20000);
   try{
+    var input,tab;
+    if(manual!==undefined){
+      if(!Array.isArray(manual)||manual.length>5000||manual.some(row=>!Array.isArray(row)||row.length!==3||row.some(v=>typeof v!=='string'||v.length>2000)))
+        throw Error('Invalid register. Use up to 4999 staff rows.');
+      input=manual;
+      tab='Manual import';
+    }else{
     var source=SpreadsheetApp.openById('12pn2ZvhKDvcavT-ngo5Mc_q_t7GhuyYrgncPzbtlW6M')
       .getSheets().find(s=>s.getSheetId()===0);
     if(!source||source.getLastRow()<3)throw Error('School Staff Register tab unavailable.');
     var count=source.getLastRow()-1;
     var names=source.getRange(2,1,count,2).getDisplayValues();
     var hours=source.getRange(2,4,count,1).getDisplayValues();
+    input=names.map((r,i)=>r.concat(hours[i]));
+    tab=source.getName();
+    }
     var staff=getStaffSheet(),range=staff.getRange(1,1,Math.max(1,staff.getLastRow()),3);
     var values=range.getDisplayValues(), formulas=range.getFormulas();
-    var plan=registerPlan(names.map((r,i)=>r.concat(hours[i])),values,employeesRaw());
-    plan.tab=source.getName();
+    var plan=registerPlan(input,values,employeesRaw());
+    plan.tab=tab;
     if(plan.changes.some(c=>c.before&&formulas[c.row-1].slice(1).some(Boolean)))
       throw Error('An affected Staff position or hours cell contains a formula. Review it before importing.');
-    var version=sign('register:'+JSON.stringify([plan,values]));
+    var version=sign('register:'+JSON.stringify([plan,values,input]));
     if(token===undefined)return {ok:true,plan:plan,version:version};
     if(!token||token!==version)throw Error('The register or roster changed. Preview the import again.');
     // Batch adjacent changes. Leave headings, unrelated cells and existing name spellings alone.

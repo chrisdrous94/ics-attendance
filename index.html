@@ -1210,7 +1210,64 @@ function previewPins(slips,panel){
     $('issuePins').focus();
   };
 }
-function openRegisterImport(reload,note){
+function registerColumns(text){
+  text=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
+  if(text.length>5000000)throw Error('Select just the register tab or paste fewer rows.');
+  function parse(delimiter){
+    var rows=[],row=[],field='',quoted=false;
+    for(var i=0;i<text.length;i++){
+      var ch=text[i];
+      if(quoted){
+        if(ch!=='"')field+=ch;
+        else if(text[i+1]==='"'){field+='"';i++;}
+        else quoted=false;
+      }else if(ch==='"'&&!field)quoted=true;
+      else if(ch===delimiter||ch==='\n'){
+        row.push(field);field='';
+        if(ch==='\n'){rows.push(row);row=[];}
+      }else field+=ch;
+    }
+    if(quoted)return [];
+    rows.push(row.concat(field));
+    return rows;
+  }
+  for(var delimiter of ['\t',',',';']){
+    var rows=parse(delimiter);
+    for(var i=0;i<Math.min(rows.length,30);i++){
+      var labels=rows[i].map(v=>v.trim().toLowerCase().replace(/\s+/g,' '));
+      var cols=[/^(?:full |staff |employee )?name$/, /^(?:posi?tion(?: in the school)?|job title|role)$/, /^(?:working hours|work hours|hours)$/]
+        .map(pattern=>labels.findIndex(v=>pattern.test(v)));
+      if(cols.includes(-1))continue;
+      var data=rows.slice(i+1).map(row=>cols.map(c=>String(row[c]||'').trim()));
+      return [['Name','Position','Working hours']].concat(data);
+    }
+  }
+  throw Error('Include the header row with Name, Position and Working hours. Copy directly from the sheet or use CSV or TSV.');
+}
+
+function manualRegister(reload,note){
+  var box=document.createElement('dialog');
+  box.className='register-dialog';
+  box.innerHTML='<h2>Import staff manually</h2><p>Copy the register including its column headings, then paste below. Only names, positions and working hours are sent for preview.</p><textarea aria-label="Paste register" placeholder="Paste cells from Google Sheets or Excel" rows="6" style="width:100%;padding:12px"></textarea><label>Or choose a CSV or TSV file<input type="file" accept=".csv,.tsv,.txt"></label><p role="status"></p><footer><button class="btn btn-tonal">Cancel</button><button class="btn btn-filled">Preview import</button></footer>';
+  document.body.append(box);
+  var input=box.querySelector('textarea'),file=box.querySelector('input'),[cancel,next]=box.querySelectorAll('button');
+  box.onclose=()=>{box.replaceChildren();box.remove();};
+  cancel.onclick=()=>box.close();
+  file.onchange=()=>{if(file.files.length)input.value='';};
+  input.oninput=()=>{file.value='';};
+  next.onclick=async()=>{
+    next.disabled=true;
+    try{
+      var rows=registerColumns(file.files.length?await file.files[0].text():input.value);
+      if(!box.open)return;
+      box.close();
+      openRegisterImport(reload,note,rows);
+    }catch(e){box.querySelector('[role=status]').textContent=e.message;next.disabled=false;}
+  };
+  box.showModal();
+}
+
+function openRegisterImport(reload,note,manual){
   var dialog=document.createElement('dialog');
   dialog.className='register-dialog';
   dialog.innerHTML='<h2>Import from Staff Register</h2><p role="status">Reading names, positions and working hours...</p><div class="register-body"></div><footer><button class="btn btn-tonal">Cancel</button><button class="btn btn-filled" disabled>Apply changes</button></footer>';
@@ -1232,7 +1289,7 @@ function openRegisterImport(reload,note){
     body.append(section);
   }
   function describe(row){return row.slice(1).join(' | ');}
-  callV5('previewRegister',[adminPin]).then(({plan,version})=>{
+  callV5('previewRegister',manual?[adminPin,manual]:[adminPin]).then(({plan,version})=>{
     if(!dialog.open)return;
     var added=plan.changes.filter(x=>!x.before),updated=plan.changes.filter(x=>x.before);
     status.textContent=plan.tab+' / '+added.length+' new, '+updated.length+' changed, '+plan.unchanged+' unchanged';
@@ -1249,7 +1306,7 @@ function openRegisterImport(reload,note){
       saving=apply.disabled=cancel.disabled=true;
       status.textContent='Updating Staff...';
       try{
-        var result=await callV5('applyRegister',[adminPin,version]);
+        var result=await callV5('applyRegister',manual?[adminPin,version,manual]:[adminPin,version]);
         dialog.close();
         note.textContent='Updated '+result.count+' Staff profiles.';
         await reload();
@@ -1260,12 +1317,13 @@ function openRegisterImport(reload,note){
     };
   }).catch(e=>{status.textContent=e.message;cancel.textContent='Close';});
 }
-async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><button class="btn btn-tonal" id="importRegister">Import from Staff Register</button><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><select id="empFilter" aria-label="Filter staff"><option value="all">All employees</option><option value="active">Active accounts</option><option value="archived">Archived accounts</option><option value="register">Register only</option></select><p id="empCount" role="status"></p><div id="empList"></div></section><section class="employee-editor"><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div></section></div>' ;var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';};function profile(e){
+async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><button class="btn btn-filled" id="manualImport">Import staff manually</button><button class="btn btn-tonal" id="importRegister">Import from linked register</button><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><select id="empFilter" aria-label="Filter staff"><option value="all">All employees</option><option value="active">Active accounts</option><option value="archived">Archived accounts</option><option value="register">Register only</option></select><p id="empCount" role="status"></p><div id="empList"></div></section><section class="employee-editor"><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div></section></div>' ;var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';};function profile(e){
    if(!e)return '';
    var roles=(e.position||'').split('\n'),hours=(e.hours||'').split('\n');
    return roles.map((role,i)=>[role,hours[i]].filter(Boolean).join(' - ')).join('\n');
  }
  var unmatched=[];
+ $('manualImport').onclick=()=>manualRegister(load,note);
  $('importRegister').onclick=()=>openRegisterImport(load,note);
  $('empFilter').onchange=render;
  function edit(e){$('staffProfile').textContent=profile(e);id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
