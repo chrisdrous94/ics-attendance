@@ -326,10 +326,20 @@ button:active{transform:scale(.98)}
   .pin-slip.long strong,.pin-slip.long span{font-size:8pt}
 }
 </style><style>
-#staffReview{text-align:left;margin:12px 0}
-#staffReview summary{cursor:pointer;font-weight:600}
-#staffReview button{display:block;width:100%;text-align:left;white-space:normal;height:auto;padding:12px}
-#staffReview small,#staffProfile,.directory-text .staff-hours{display:block;white-space:pre-line;overflow-wrap:anywhere;line-height:1.45}
+.register-dialog{background:var(--surface);color:var(--on-surface);width:min(660px,94vw);max-height:90dvh;border:0;border-radius:22px;padding:22px;margin:auto}
+.register-dialog::backdrop{background:#10232c88}
+.register-dialog h2{margin:0}
+.register-dialog [role=status],#empCount{margin:10px 0;font-size:14px}
+.register-body{max-height:50dvh;overflow:auto;line-height:1.5}
+.register-body summary{font-weight:600;cursor:pointer;margin-top:12px}
+.register-body p{white-space:pre-line;overflow-wrap:anywhere;padding:10px 0;border-bottom:1px solid var(--outline-var)}
+.register-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:16px;flex-wrap:wrap}
+#empFilter{border-radius:12px;background:var(--surface);color:inherit;border:1px solid var(--outline);padding:10px;width:100%;font:inherit}
+.management-panel #empList{grid-auto-rows:max-content;grid-template-columns:minmax(0,1fr);overflow-y:auto;scrollbar-gutter:stable}
+.management-panel,.management-grid,.management-panel .directory{min-width:0;grid-template-columns:minmax(0,1fr)}
+@media(min-width:800px){.management-panel .management-grid{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}}
+@media(max-width:540px){.management-panel .directory-avatar{display:none}.management-panel #empList button{flex-wrap:wrap}.directory-text{min-width:120px}}
+#staffProfile,.directory-text .staff-hours{display:block;white-space:pre-line;overflow-wrap:anywhere;line-height:1.45}
 #staffProfile{font-size:14px;text-align:left}
 #empList button:has(.staff-hours){height:auto;white-space:normal}
 </style></head>
@@ -1200,27 +1210,93 @@ function previewPins(slips,panel){
     $('issuePins').focus();
   };
 }
-async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><details id="staffReview" hidden><summary></summary><p>Check for spelling differences before adding an account. Select a name to prefill the form. To link an existing account, match the name in the Staff sheet and reopen this screen.</p><div id="reviewRows"></div></details><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><div id="empList"></div></section><section class="employee-editor"><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div></section></div>' ;var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';};function profile(e){
+function openRegisterImport(reload,note){
+  var dialog=document.createElement('dialog');
+  dialog.className='register-dialog';
+  dialog.innerHTML='<h2>Import from Staff Register</h2><p role="status">Reading names, positions and working hours...</p><div class="register-body"></div><footer><button class="btn btn-tonal">Cancel</button><button class="btn btn-filled" disabled>Apply changes</button></footer>';
+  document.body.append(dialog);
+  var status=dialog.querySelector('p'),body=dialog.querySelector('.register-body');
+  var [cancel,apply]=dialog.querySelectorAll('button'),saving=false;
+  dialog.oncancel=e=>{if(saving)e.preventDefault();};
+  dialog.onclose=()=>dialog.remove();
+  cancel.onclick=()=>dialog.close();
+  dialog.showModal();
+  function group(title,lines,open){
+    if(!lines.length)return;
+    var section=document.createElement('details'),summary=document.createElement('summary');
+    summary.textContent=title+' ('+lines.length+')';
+    section.open=open;section.append(summary);
+    lines.forEach(line=>{
+      var p=document.createElement('p');p.textContent=line;section.append(p);
+    });
+    body.append(section);
+  }
+  function describe(row){return row.slice(1).join(' | ');}
+  callV5('previewRegister',[adminPin]).then(({plan,version})=>{
+    if(!dialog.open)return;
+    var added=plan.changes.filter(x=>!x.before),updated=plan.changes.filter(x=>x.before);
+    status.textContent=plan.tab+' / '+added.length+' new, '+updated.length+' changed, '+plan.unchanged+' unchanged';
+    body.textContent='Only Staff profiles change. Missing names stay on file. Accounts, PINs and punches stay unchanged. Current hours also affect reports for past dates.';
+    group('New Staff rows',added.map(c=>c.after.join(' | ')),true);
+    group('Updated profiles',updated.map(c=>c.after[0]+'\nBefore: '+describe(c.before)+'\nAfter: '+describe(c.after)),true);
+    group('Missing from register - retained',plan.missing,false);
+    group('No matching account - review before adding',plan.unlinked,false);
+    group('Incomplete register entries - skipped',plan.incomplete,false);
+    if(!plan.changes.length){cancel.textContent='Close';return;}
+    apply.disabled=false;
+    apply.onclick=async()=>{
+      if(saving)return;
+      saving=apply.disabled=cancel.disabled=true;
+      status.textContent='Updating Staff...';
+      try{
+        var result=await callV5('applyRegister',[adminPin,version]);
+        dialog.close();
+        note.textContent='Updated '+result.count+' Staff profiles.';
+        await reload();
+      }catch(e){
+        saving=cancel.disabled=false;
+        status.textContent=e.message+' Close and preview again to check the latest data.';
+      }
+    };
+  }).catch(e=>{status.textContent=e.message;cancel.textContent='Close';});
+}
+async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><button class="btn btn-tonal" id="importRegister">Import from Staff Register</button><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><select id="empFilter" aria-label="Filter staff"><option value="all">All employees</option><option value="active">Active accounts</option><option value="archived">Archived accounts</option><option value="register">Register only</option></select><p id="empCount" role="status"></p><div id="empList"></div></section><section class="employee-editor"><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div></section></div>' ;var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';};function profile(e){
    if(!e)return '';
    var roles=(e.position||'').split('\n'),hours=(e.hours||'').split('\n');
    return roles.map((role,i)=>[role,hours[i]].filter(Boolean).join(' - ')).join('\n');
  }
- function review(rows){
-   var box=$('staffReview'),list=$('reviewRows');
-   box.hidden=!rows.length;
-   box.querySelector('summary').textContent='Register names without an account match ('+rows.length+')';
+ var unmatched=[];
+ $('importRegister').onclick=()=>openRegisterImport(load,note);
+ $('empFilter').onchange=render;
+ function edit(e){$('staffProfile').textContent=profile(e);id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
+ function render(){
+   var list=$('empList'),filter=$('empFilter').value,q=$('empSearch').value.trim().toLowerCase();
+   var all=staff.concat(unmatched).sort((a,b)=>a.name.localeCompare(b.name));
+   var visible=all.filter(e=>{
+     var kind=!e.id?'register':e.active?'active':'archived';
+     return (filter==='all'||filter===kind)&&[e.name,e.department,profile(e)].join(' ').toLowerCase().includes(q);
+   });
+   $('empCount').textContent=visible.length+' of '+all.length+' entries | '+staff.length+' accounts, '+unmatched.length+' register only';
    list.replaceChildren();
-   rows.forEach(e=>{
+   visible.forEach(e=>{
      var b=document.createElement('button');
      b.className='btn btn-tonal';
-     b.textContent=e.name;
-     var info=document.createElement('small');info.textContent=profile(e);b.append(info);
-     b.onclick=()=>{edit(null);$('editName').value=e.name;$('staffProfile').textContent=profile(e);$('editName').focus();};
+     var label=!e.id?'Register only':e.active?'Active':'Archived';
+     b.innerHTML='<span class="directory-avatar">'+esc(initials(e.name))+'</span><span class="directory-text"><strong>'+esc(e.name)+'</strong><small>'+esc(e.department||'')+(e.id?(e.hasPin?' PIN set':' No PIN'):'')+'</small><small class="staff-hours">'+esc(profile(e))+'</small></span><span class="directory-status">'+label+'</span>';
+     b.onclick=()=>{
+       edit(e.id?e:null);
+       if(!e.id){
+         $('editName').value=e.name;
+         $('staffProfile').textContent=profile(e)+'\nCheck for a different spelling before creating an account.';
+       }
+       document.querySelector('.employee-editor').scrollIntoView({block:'nearest'});
+     };
      list.append(b);
    });
+   if(!visible.length)list.textContent='No matching employees.';
+   list.scrollTop=0;
  }
- function edit(e){$('staffProfile').textContent=profile(e);id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
- function render(){var list=$('empList');list.replaceChildren();staff.filter(e=>(e.name+' '+e.department+' '+profile(e)).toLowerCase().includes($('empSearch').value.toLowerCase())).forEach(e=>{var b=document.createElement('button');b.className='btn btn-tonal';b.style.width='100%';b.innerHTML='<span class="directory-avatar">'+esc(initials(e.name))+'</span><span class="directory-text"><strong>'+esc(e.name)+'</strong><small>'+esc(e.department||'No department')+' · '+(e.hasPin?'PIN set':'No PIN')+'</small><small class="staff-hours">'+esc(profile(e))+'</small></span><span class="directory-status">'+(e.active?'Active':'Archived')+'</span>';b.onclick=()=>{edit(e);if(innerWidth<740)document.querySelector('.employee-editor').scrollIntoView({behavior:'smooth',block:'start'});};list.append(b);});}async function load(){try{var directory=await callV5('listEmployees',[adminPin]);staff=directory.staff;review(directory.unmatched||[]);render();$('issuePins').disabled=false;}catch(e){note.textContent=e.message;}}async function save(revoke,archive){if((revoke||archive)&&!id)return;try{await callV5('saveEmployee',[adminPin,{id:id,name:$('editName').value,department:$('editDept').value,pin:$('editPin').value,active:archive?false:$('editActive').checked,revoke:revoke}]);note.textContent='Saved';edit(null);await load();}catch(e){note.textContent=e.message;}}
+ async function load(){try{var directory=await callV5('listEmployees',[adminPin]);staff=directory.staff;unmatched=directory.unmatched||[];render();$('issuePins').disabled=false;}catch(e){note.textContent=e.message;}}async function save(revoke,archive){if((revoke||archive)&&!id)return;try{await callV5('saveEmployee',[adminPin,{id:id,name:$('editName').value,department:$('editDept').value,pin:$('editPin').value,active:archive?false:$('editActive').checked,revoke:revoke}]);note.textContent='Saved';edit(null);await load();}catch(e){note.textContent=e.message;}}
  $('issuePins').onclick=async()=>{
    var mode=$('pinGroup').value;
    var count=staff.filter(e=>e.active&&(mode==='all'||!e.hasPin)).length;

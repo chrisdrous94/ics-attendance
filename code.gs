@@ -91,6 +91,8 @@ function doPost(e) {
       case 'beginScan': out=beginScan(p[0],p[1]); break;
       case 'quickLogin': out=quickLogin(p[0],p[1]); break;
       
+      case 'previewRegister': requireAdmin(p[0]); out=importRegister(); break;
+      case 'applyRegister': requireAdmin(p[0]); if(!p[1])throw Error('Preview required'); out=importRegister(p[1]); break;
       case 'listEmployees': requireAdmin(p[0]); out=staffDirectory(); break;
       case 'saveEmployee': requireAdmin(p[0]); out=saveEmployee(p[1]); break;
       case 'issuePins': requireAdmin(p[0]); out=issuePins(p[1]); break;
@@ -494,6 +496,93 @@ function employeePunch(session,grant,action,id,position){
  }finally{lock.releaseLock();}
 }
 // Read roster details only for the authenticated directory, never during a punch.
+// Read only the register's name, position and hours. Never accept a client-supplied sheet ID.
+function registerPlan(source,current,accounts){
+  function clean(s){return String(s||'').trim().replace(/\s+/g,' ');}
+  function key(s){return clean(s).toLowerCase();}
+  if(!source.length||key(source[0][0])!=='name'||!/^posi?tion( in the school)?$/.test(key(source[0][1]))||key(source[0][2])!=='working hours')
+    throw Error('Check register headers in A2, B2 and D2.');
+  if(!current.length||current[0].map(key).join('|')!=='name|position|working hours')
+    throw Error('Expected Name, Position and Working hours in Staff A1:C1.');
+  var people=new Map(), existing=new Map(), accountNames=new Set(accounts.map(e=>key(e.name)));
+  var changes=[],missing=[],unlinked=[],incomplete=[],unchanged=0;
+  source.slice(1).forEach(function(row,i){
+    var [name,position,hours]=row.map(clean);
+    if(!position&&!hours)return; // Section headings and notes.
+    if(!name||!position||!hours){
+      incomplete.push('Row '+(i+3)+(name?' - '+name:''));
+      if(name)people.set(key(name),null);
+      return;
+    }
+    if([name,position,hours].some(v=>/^[=+@-]/.test(v)))throw Error('Check unexpected text on register row '+(i+3));
+    var k=key(name);
+    if(!people.has(k))people.set(k,{name:name,pairs:[]});
+    var person=people.get(k);
+    if(person&&!person.pairs.some(p=>p[0]===position&&p[1]===hours))person.pairs.push([position,hours]);
+  });
+  if(!Array.from(people.values()).some(Boolean))throw Error('No complete register rows found.');
+  current.slice(1).forEach(function(row,i){
+    var k=key(row[0]);
+    if(!k||(!people.has(k)&&!row[1]&&!row[2]))return;
+    if(existing.has(k))throw Error('Duplicate Staff name. Check rows '+existing.get(k).row+' and '+(i+2)+'.');
+    existing.set(k,{row:i+2,values:row});
+    if(!people.has(k))missing.push(row[0]);
+  });
+  accounts.forEach(e=>{
+    if(e.active&&!people.has(key(e.name))&&!existing.has(key(e.name)))missing.push(e.name);
+  });
+  var next=current.length;
+  people.forEach(function(person,k){
+    if(!person)return;
+    var old=existing.get(k), name=old?old.values[0]:person.name;
+    var values=[name,person.pairs.map(p=>p[0]).join('\n'),person.pairs.map(p=>p[1]).join('\n')];
+    if(!accountNames.has(k))unlinked.push(name);
+    if(old&&old.values[1]===values[1]&&old.values[2]===values[2]){unchanged++;return;}
+    changes.push({row:old?old.row:++next,before:old?old.values:null,after:values});
+  });
+  changes.sort((a,b)=>a.row-b.row);
+  return {changes:changes,missing:missing,unlinked:unlinked,incomplete:incomplete,unchanged:unchanged};
+}
+
+function importRegister(token){
+  var lock=LockService.getScriptLock();
+  lock.waitLock(20000);
+  try{
+    var source=SpreadsheetApp.openById('12pn2ZvhKDvcavT-ngo5Mc_q_t7GhuyYrgncPzbtlW6M')
+      .getSheets().find(s=>s.getSheetId()===0);
+    if(!source||source.getLastRow()<3)throw Error('School Staff Register tab unavailable.');
+    var count=source.getLastRow()-1;
+    var names=source.getRange(2,1,count,2).getDisplayValues();
+    var hours=source.getRange(2,4,count,1).getDisplayValues();
+    var staff=getStaffSheet(),range=staff.getRange(1,1,Math.max(1,staff.getLastRow()),3);
+    var values=range.getDisplayValues(), formulas=range.getFormulas();
+    var plan=registerPlan(names.map((r,i)=>r.concat(hours[i])),values,employeesRaw());
+    plan.tab=source.getName();
+    if(plan.changes.some(c=>c.before&&formulas[c.row-1].slice(1).some(Boolean)))
+      throw Error('An affected Staff position or hours cell contains a formula. Review it before importing.');
+    var version=sign('register:'+JSON.stringify([plan,values]));
+    if(token===undefined)return {ok:true,plan:plan,version:version};
+    if(!token||token!==version)throw Error('The register or roster changed. Preview the import again.');
+    // Batch adjacent changes. Leave headings, unrelated cells and existing name spellings alone.
+    var blocks=[];
+    plan.changes.forEach(c=>{
+      var col=c.before?2:1, block=blocks[blocks.length-1];
+      if(!block||block.col!==col||block.row+block.rows.length!==c.row){
+        block={row:c.row,col:col,rows:[]};blocks.push(block);
+      }
+      block.rows.push(c.after.slice(col-1));
+    });
+    var required=values.length+plan.changes.filter(c=>!c.before).length;
+    if(required>staff.getMaxRows())staff.insertRowsAfter(staff.getMaxRows(),required-staff.getMaxRows());
+    blocks.forEach(b=>{
+      staff.getRange(b.row,b.col,b.rows.length,4-b.col).setValues(b.rows).setWrap(true);
+      staff.autoResizeRows(b.row,b.rows.length);
+    });
+    SpreadsheetApp.flush();
+    return {ok:true,count:plan.changes.length};
+  }finally{lock.releaseLock();}
+}
+
 function staffDirectory(){
   var sheet=getStaffSheet(), last=sheet.getLastRow(), profiles=new Map();
   function key(name){return String(name).trim().replace(/\s+/g,' ').toLowerCase();}
