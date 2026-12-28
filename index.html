@@ -325,6 +325,13 @@ button:active{transform:scale(.98)}
   .pin-slip span,.pin-slip small{font-size:9pt}
   .pin-slip.long strong,.pin-slip.long span{font-size:8pt}
 }
+</style><style>
+#staffReview{text-align:left;margin:12px 0}
+#staffReview summary{cursor:pointer;font-weight:600}
+#staffReview button{display:block;width:100%;text-align:left;white-space:normal;height:auto;padding:12px}
+#staffReview small,#staffProfile,.directory-text .staff-hours{display:block;white-space:pre-line;overflow-wrap:anywhere;line-height:1.45}
+#staffProfile{font-size:14px;text-align:left}
+#empList button:has(.staff-hours){height:auto;white-space:normal}
 </style></head>
 <body>
 <div class="app" style="display:none">
@@ -379,6 +386,16 @@ button:active{transform:scale(.98)}
         <div class="stat s-late"><div class="lbl">Late arrivals</div><div class="val" id="stLate">–</div></div>
         <div class="stat s-total"><div class="lbl">Total punches</div><div class="val" id="stTotal">–</div></div>
       </div>
+      <details class="card" id="shiftReport">
+        <summary id="shiftSummary" style="cursor:pointer;font-weight:600">Daily shift report</summary>
+        <p class="hint">Current Staff hours, Monday to Friday unless specified. Defaults apply to missing schedules. Check leave and holidays before following up. Early departures are confirmed at shift end.</p>
+        <div class="tbl-wrap" style="max-height:430px;overflow:auto">
+          <table aria-label="Daily shift report">
+            <thead><tr><th>Employee</th><th>Expected hours</th><th>First in</th><th>Last out</th><th>Attendance</th></tr></thead>
+            <tbody id="shiftRows"></tbody>
+          </table>
+        </div>
+      </details>
       <div class="tbl-wrap">
         <table aria-label="Attendance log">
           <thead><tr><th>Staff</th><th>Action</th><th>Time</th><th>Source</th><th style="width:96px">Edit</th></tr></thead>
@@ -422,8 +439,8 @@ button:active{transform:scale(.98)}
         <div class="field"><label for="setTitle">Kiosk title</label><input id="setTitle" placeholder="ICAN Attendance"></div>
         <div class="field"><label for="setSubtitle">Kiosk subtitle</label><input id="setSubtitle" placeholder="Tap your name to sign in or out"></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-          <div class="field"><label for="setLate">Late after</label><input id="setLate" type="time" step="60"></div>
-          <div class="field"><label for="setEarly">Early leave before</label><input id="setEarly" type="time" step="60"></div>
+          <div class="field"><label for="setLate">Default late after</label><input id="setLate" type="time" step="60"></div>
+          <div class="field"><label for="setEarly">Default early leave before</label><input id="setEarly" type="time" step="60"></div>
         </div>
         <div class="btn-row"><button class="btn btn-filled" id="btnSaveSettings">Save options</button></div>
         <div class="note" id="setNote"></div>
@@ -751,16 +768,17 @@ function ensurePin(reason){
 }
 
 // ---------- dashboard ----------
-function firstInPerStaff(punches){
-  var first = {};
-  punches.slice().sort(function(a,b){ return String(a.time).localeCompare(String(b.time)); })
-    .forEach(function(p){ if(p.action==='In' && !first[p.name]) first[p.name]=p; });
-  return first;
-}
+var dashboardRequest=0;
 function loadDashboard(){
+  var request=++dashboardRequest;
+  $('shiftRows').replaceChildren();
+  $('shiftSummary').textContent='Loading shift report...';
+  ['stPresent','stOut','stLate','stTotal'].forEach(id=>$(id).textContent='-');
   var date = $('dashDate').value || todayKey();
   $('dashRows').innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--on-surface-var);padding:34px">Loading…</td></tr>';
-  api('getDashboard',[adminPin, date]).then(function(res){
+  api('getDashboard',[adminPin,date,true]).then(function(res){
+    if(request!==dashboardRequest)return;
+    $('shiftSummary').textContent='Shift report unavailable. Check the Apps Script deployment.';
     if(!res || !res.ok){
       var msg = res && res.error ? res.error : 'Could not reach Apps Script';
       $('dashRows').innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--error);padding:34px">'+esc(msg)+'</td></tr>';
@@ -779,14 +797,17 @@ function loadDashboard(){
     });
     var present = 0;
     Object.keys(lastByName).forEach(function(n){ if(lastByName[n].action==='In') present++; });
-    var firsts = firstInPerStaff(punches);
-    var late = 0;
-    Object.keys(firsts).forEach(function(n){
-      if(hhmm(firsts[n].time) > settings.lateTime) late++;
-    });
+    var report=res.monitor;
+    if(report){
+      $('shiftSummary').textContent='Daily shifts | '+report.late+' late, '+report.early+' early, '+report.missing+' missing punches, '+report.review+' to review';
+      $('shiftRows').innerHTML=report.rows.map(r=>'<tr><td><b>'+esc(r.name)+'</b></td>'
+        +'<td style="white-space:pre-line">'+esc(r.hours)+'</td><td>'+esc(r.arrival||'-')+'</td><td>'+esc(r.departure||'-')+'</td>'
+        +'<td style="white-space:normal">'+r.notes.map(note=>r.issue?'<b>'+esc(note)+'</b>':esc(note)).join('<br>')+'</td></tr>').join('')
+        ||'<tr><td colspan="5">No scheduled shifts or punches.</td></tr>';
+    }
     $('stPresent').textContent = present;
     $('stOut').textContent = Math.max(staff.length - present, 0);
-    $('stLate').textContent = late;
+    $('stLate').textContent = report?report.late:'-';
     $('stTotal').textContent = punches.length;
 
     // rows (newest first)
@@ -796,10 +817,9 @@ function loadDashboard(){
     }
     var rows = punches.slice().sort(function(a,b){ return String(b.time).localeCompare(String(a.time)); });
     $('dashRows').innerHTML = rows.map(function(p){
-      var isLate = p.action==='In' && firsts[p.name]===p && hhmm(p.time) > settings.lateTime;
-      var chip = p.action==='In'
-        ? '<span class="chip in">In</span>'+(isLate?' <span class="chip late">Late</span>':'')
-        : '<span class="chip out">Out</span>';
+      var flag=report&&report.flags[p.row];
+      var chip=p.action==='In'?'<span class="chip in">In</span>':'<span class="chip out">Out</span>';
+      if(flag)chip+=' <span class="chip late">'+esc(flag)+'</span>';
       return '<tr>'
         + '<td><b>'+esc(p.name)+'</b></td>'
         + '<td>'+chip+'</td>'
@@ -1180,8 +1200,27 @@ function previewPins(slips,panel){
     $('issuePins').focus();
   };
 }
-async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name or department" aria-label="Search staff"><div id="empList"></div></section><section class="employee-editor"><h2 id="empHeading">Add employee</h2><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div></section></div>' ;var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';};function edit(e){id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
- function render(){var list=$('empList');list.replaceChildren();staff.filter(e=>(e.name+' '+e.department).toLowerCase().includes($('empSearch').value.toLowerCase())).forEach(e=>{var b=document.createElement('button');b.className='btn btn-tonal';b.style.width='100%';b.innerHTML='<span class="directory-avatar">'+esc(initials(e.name))+'</span><span class="directory-text"><strong>'+esc(e.name)+'</strong><small>'+esc(e.department||'No department')+' · '+(e.hasPin?'PIN set':'No PIN')+'</small></span><span class="directory-status">'+(e.active?'Active':'Archived')+'</span>';b.onclick=()=>{edit(e);if(innerWidth<740)document.querySelector('.employee-editor').scrollIntoView({behavior:'smooth',block:'start'});};list.append(b);});}async function load(){try{staff=(await callV5('listEmployees',[adminPin])).staff;render();$('issuePins').disabled=false;}catch(e){note.textContent=e.message;}}async function save(revoke,archive){if((revoke||archive)&&!id)return;try{await callV5('saveEmployee',[adminPin,{id:id,name:$('editName').value,department:$('editDept').value,pin:$('editPin').value,active:archive?false:$('editActive').checked,revoke:revoke}]);note.textContent='Saved';edit(null);await load();}catch(e){note.textContent=e.message;}}
+async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><details id="staffReview" hidden><summary></summary><p>Check for spelling differences before adding an account. Select a name to prefill the form. To link an existing account, match the name in the Staff sheet and reopen this screen.</p><div id="reviewRows"></div></details><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><div id="empList"></div></section><section class="employee-editor"><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div></section></div>' ;var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';};function profile(e){
+   if(!e)return '';
+   var roles=(e.position||'').split('\n'),hours=(e.hours||'').split('\n');
+   return roles.map((role,i)=>[role,hours[i]].filter(Boolean).join(' - ')).join('\n');
+ }
+ function review(rows){
+   var box=$('staffReview'),list=$('reviewRows');
+   box.hidden=!rows.length;
+   box.querySelector('summary').textContent='Register names without an account match ('+rows.length+')';
+   list.replaceChildren();
+   rows.forEach(e=>{
+     var b=document.createElement('button');
+     b.className='btn btn-tonal';
+     b.textContent=e.name;
+     var info=document.createElement('small');info.textContent=profile(e);b.append(info);
+     b.onclick=()=>{edit(null);$('editName').value=e.name;$('staffProfile').textContent=profile(e);$('editName').focus();};
+     list.append(b);
+   });
+ }
+ function edit(e){$('staffProfile').textContent=profile(e);id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
+ function render(){var list=$('empList');list.replaceChildren();staff.filter(e=>(e.name+' '+e.department+' '+profile(e)).toLowerCase().includes($('empSearch').value.toLowerCase())).forEach(e=>{var b=document.createElement('button');b.className='btn btn-tonal';b.style.width='100%';b.innerHTML='<span class="directory-avatar">'+esc(initials(e.name))+'</span><span class="directory-text"><strong>'+esc(e.name)+'</strong><small>'+esc(e.department||'No department')+' · '+(e.hasPin?'PIN set':'No PIN')+'</small><small class="staff-hours">'+esc(profile(e))+'</small></span><span class="directory-status">'+(e.active?'Active':'Archived')+'</span>';b.onclick=()=>{edit(e);if(innerWidth<740)document.querySelector('.employee-editor').scrollIntoView({behavior:'smooth',block:'start'});};list.append(b);});}async function load(){try{var directory=await callV5('listEmployees',[adminPin]);staff=directory.staff;review(directory.unmatched||[]);render();$('issuePins').disabled=false;}catch(e){note.textContent=e.message;}}async function save(revoke,archive){if((revoke||archive)&&!id)return;try{await callV5('saveEmployee',[adminPin,{id:id,name:$('editName').value,department:$('editDept').value,pin:$('editPin').value,active:archive?false:$('editActive').checked,revoke:revoke}]);note.textContent='Saved';edit(null);await load();}catch(e){note.textContent=e.message;}}
  $('issuePins').onclick=async()=>{
    var mode=$('pinGroup').value;
    var count=staff.filter(e=>e.active&&(mode==='all'||!e.hasPin)).length;

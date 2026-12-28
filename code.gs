@@ -91,7 +91,7 @@ function doPost(e) {
       case 'beginScan': out=beginScan(p[0],p[1]); break;
       case 'quickLogin': out=quickLogin(p[0],p[1]); break;
       
-      case 'listEmployees': requireAdmin(p[0]); out={ok:true,staff:employees().map(x=>({id:x.id,name:x.name,department:x.department,active:x.active,hasPin:!!x.hash}))}; break;
+      case 'listEmployees': requireAdmin(p[0]); out=staffDirectory(); break;
       case 'saveEmployee': requireAdmin(p[0]); out=saveEmployee(p[1]); break;
       case 'issuePins': requireAdmin(p[0]); out=issuePins(p[1]); break;
       case 'employeeLogout': out = employeeLogout(p[0]); break;
@@ -102,7 +102,7 @@ function doPost(e) {
         break;
       case 'employeePunch': out = employeePunch(p[0],p[1],p[2],p[3],p[4]); break;
       case 'verifyPin':       out = { ok: adminOK(p[0]) };           break;
-      case 'getDashboard':    out = getDashboard(p[0], p[1]);             break;
+      case 'getDashboard':    out = getDashboard(p[0], p[1], p[2]);             break;
       case 'updatePunchTime': requireAdmin(p[0]); out = v7Mutation(function(){return updatePunchTime(p[0], p[1], p[2]);});    break;
       case 'deletePunch':     requireAdmin(p[0]); out = v7Mutation(function(){return deletePunch(p[0], p[1]);});              break;
       case 'saveSettings':    out = saveSettings(p[0], p[1]);             break;
@@ -219,11 +219,101 @@ function getPunchesByDate(dateStr) {
   return { ok: true, date: target, punches: out };
 }
 
-function getDashboard(pin, dateStr) {
+// Evaluate the current Staff sheet against a selected school day, without changing punches.
+function scheduleFor(hours,day,settings){
+  var raw=String(hours||'').trim();
+  if(!raw) return {fallback:true,shifts:[[settings.lateTime,settings.earlyTime]]};
+  var days=raw.match(/\(([a-z]{3}(?:,\s*[a-z]{3})*)\)$/i);
+  if(days)raw=raw.slice(0,days.index).trim();
+  var shifts=[], pattern=/\b([01]?\d|2[0-3])[:.]([0-5]\d)\s*[-\u2013\u2014]\s*([01]?\d|2[0-3])[:.]([0-5]\d)\b/g;
+  var rest=raw.replace(pattern,function(_,h,m,H,M){
+    var start=pad(h)+':'+m,end=pad(H)+':'+M;
+    if(!shifts.some(s=>s[0]===start&&s[1]===end))shifts.push([start,end]);
+    return ' ';
+  });
+  shifts.sort((a,b)=>a[0].localeCompare(b[0]));
+  if(rest.trim()||!shifts.length||shifts.some((s,i)=>s[0]>=s[1]||(i&&shifts[i-1][1]>s[0])))
+    return {review:true};
+  var weekdays=['sun','mon','tue','wed','thu','fri','sat'];
+  if(days){
+    var allowed=days[1].toLowerCase().split(/,\s*/);
+    if(allowed.some(d=>!weekdays.includes(d)))return {review:true};
+    if(!allowed.includes(weekdays[day]))return {off:true};
+  }else if(day===0||day===6)return {off:true};
+  return {shifts:shifts};
+}
+
+function monitorDay(res,people,now){
+  var day=new Date(res.date+'T12:00:00Z').getUTCDay(),today=dateKey(now);
+  var clock=res.date<today?'24:00':res.date>today?'00:00':timeKey(now).slice(0,5);
+  var grouped=new Map(),rows=[],flags={},late=0,early=0,missing=0,review=0;
+  function minutes(t){return Number(t.slice(0,2))*60+Number(t.slice(3,5));}
+  function mark(p,label){flags[p.row]=label;}
+  res.punches.forEach(p=>{
+    if(!grouped.has(p.name))grouped.set(p.name,[]);
+    grouped.get(p.name).push(p);
+  });
+  people.filter(e=>e.active).forEach(e=>{
+    var punches=(grouped.get(e.name)||[]).slice().sort((a,b)=>a.time.localeCompare(b.time)||a.row-b.row);
+    var plan=scheduleFor(e.hours,day,res.settings);
+    var result={name:e.name,hours:e.hours||'',notes:[],arrival:'',departure:''};
+    var first=punches.find(p=>p.action==='In'),last=punches[punches.length-1];
+    if(first)result.arrival=first.time.slice(0,5);
+    if(last&&last.action==='Out')result.departure=last.time.slice(0,5);
+    if(plan.off&&!punches.length)return;
+    rows.push(result);
+    if(plan.review||plan.off){
+      review++;
+      result.notes.push(plan.off?'Unscheduled punches':'Review shift options');
+      return;
+    }
+    if(plan.fallback)result.hours='Default '+plan.shifts[0].join('\u2013');
+    var wasLate=false,leftEarly=false,missed=false;
+    plan.shifts.forEach(function(shift,i){
+      var start=shift[0],end=shift[1],prefix=plan.shifts.length>1?start+' - ':'';
+      var from=i?(minutes(plan.shifts[i-1][1])+minutes(start))/2:0;
+      var to=i+1<plan.shifts.length?(minutes(end)+minutes(plan.shifts[i+1][0]))/2:1440;
+      var list=punches.filter(p=>minutes(p.time)>=from&&minutes(p.time)<to);
+      var entry=list.find(p=>p.action==='In'),exit=list[list.length-1];
+      if(!entry){
+        if(exit||(!plan.fallback&&clock>start)){result.notes.push(prefix+'Missing in');missed=true;}
+        else if(!plan.fallback)result.notes.push(prefix+'Not due');
+        return;
+      }
+      var delay=minutes(entry.time)-minutes(start);
+      if(delay>0){
+        wasLate=true;
+        mark(entry,'Late '+delay+' min');
+        result.notes.push(prefix+flags[entry.row]);
+      }
+      if(exit.action==='In'){
+        if(clock>end){result.notes.push(prefix+'Missing out');missed=true;}
+        return;
+      }
+      var diff=minutes(exit.time)-minutes(end);
+      if(diff<0&&clock>=end){
+        leftEarly=true;
+        mark(exit,'Early '+(-diff)+' min');
+        result.notes.push(prefix+flags[exit.row]);
+      }else if(diff<0)result.notes.push(prefix+'Out before end - pending');
+      else if(diff>0)result.notes.push(prefix+diff+' min past end');
+    });
+    if(wasLate)late++;
+    if(leftEarly)early++;
+    if(missed)missing++;
+    result.issue=wasLate||leftEarly||missed;
+    if(!result.notes.length)result.notes.push(!last?'No punches':last.action==='In'?'On site':'On time');
+  });
+  rows.sort((a,b)=>Number(!!b.issue)-Number(!!a.issue)||a.name.localeCompare(b.name));
+  return {rows:rows,flags:flags,late:late,early:early,missing:missing,review:review};
+}
+
+function getDashboard(pin, dateStr, monitor) {
   if (!adminOK(pin)) return { ok: false, error: 'Invalid PIN' };
   var res = getPunchesByDate(dateStr);
   res.settings = getSettings();
   res.staff = getKioskData().staff;
+  if(monitor===true)res.monitor=monitorDay(res,staffDirectory().staff,new Date());
   res.site = schoolSite();
   return res;
 }
@@ -402,6 +492,22 @@ function employeePunch(session,grant,action,id,position){
  st.state=action;st.time=time;st.recent.push({id:useId,action:action,time:time,at:now.getTime()});
  var update={'V7_DIRTY':'0'};update[v7Key(name)]=JSON.stringify(st);props.setProperties(update);return {ok:true,time:time,action:action};
  }finally{lock.releaseLock();}
+}
+// Read roster details only for the authenticated directory, never during a punch.
+function staffDirectory(){
+  var sheet=getStaffSheet(), last=sheet.getLastRow(), profiles=new Map();
+  function key(name){return String(name).trim().replace(/\s+/g,' ').toLowerCase();}
+  if(last>1)sheet.getRange(2,1,last-1,3).getDisplayValues().forEach(function(row){
+    var name=row[0].trim();
+    if(name&&(row[1]||row[2]))profiles.set(key(name),{name:name,position:row[1],hours:row[2]});
+  });
+  var staff=employees().map(function(e){
+    var k=key(e.name), p=profiles.get(k)||{};
+    profiles.delete(k);
+    return {id:e.id,name:e.name,department:e.department,active:e.active,hasPin:!!e.hash,
+      position:p.position||'',hours:p.hours||''};
+  });
+  return {ok:true,staff:staff,unmatched:Array.from(profiles.values())};
 }
 function issuePins(mode){
   if(mode!=='all' && mode!=='missing')throw Error('Choose a PIN group.');
