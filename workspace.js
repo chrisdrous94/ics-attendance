@@ -33,10 +33,11 @@ function showProfile(id,date,onUpdate){
     const e=data.employee,days=data.days,worked=days.filter(d=>d.events.some(p=>p.action==='In'));
     box.querySelector('h2').textContent=e.name;
     body.innerHTML='<p class="muted">'+esc([e.department,e.position,e.active?'Active':'Archived'].filter(Boolean).join(' / '))+'</p>'+
-      '<div class="opsLine"><label>Month <input type="month" value="'+selected.slice(0,7)+'"></label><button class="btn btn-tonal" data-today>Today</button></div>'+
+      '<div class="opsLine"><label>Month <input type="month" value="'+selected.slice(0,7)+'"></label><button class="btn btn-tonal" data-today>Today</button><button class="btn btn-filled" data-print-month>Print month</button></div>'+
       '<div class="miniStats">'+[[worked.length,'Days recorded'],[duration(days.reduce((n,d)=>n+d.minutes,0)),'Paired hours'],[days.filter(d=>d.late).length,'Late days'],[days.filter(d=>d.missing).length,'Missing outs']].map(([n,l])=>'<div><strong>'+n+'</strong>'+l+'</div>').join('')+'</div>'+
       '<div class="monthStrip" aria-label="Dates in month"></div><section class="dayBody"></section><h3>Monthly history</h3><div class="history"></div>';
     body.querySelector('[type=month]').onchange=ev=>{if(ev.target.value)load(ev.target.value+'-01');};
+    body.querySelector('[data-print-month]').onclick=()=>printMonths([data]);
     body.querySelector('[data-today]').onclick=()=>load(todayKey());
     for(const day of days){
       const b=document.createElement('button');b.textContent=day.date.slice(-2);b.title=shortDay(day.date)+' / '+day.notes.join(', ');
@@ -225,6 +226,7 @@ function initWorkspace(initial){
     $('shiftReport').open=true;filterReport();
   });
   $('todayReport').onclick=()=>{$('dashDate').value=todayKey();loadDashboard();};
+  $('monthlyPrint').onclick=monthlyPrintDialog;
   $('reportManage').onclick=manageEmployees;
   $('emergency').onclick=beginEvacuation;
   $('dashEvac').onclick=beginEvacuation;
@@ -308,4 +310,77 @@ function displayTools(){
   const timer=setInterval(health,1000);
   document.addEventListener('visibilitychange',hold);hold();
   return {ok(){last=Date.now();health();},stop(){requested=false;wake?.release();clearInterval(timer);document.removeEventListener('visibilitychange',hold);document.removeEventListener('fullscreenchange',syncFull);}};
+}
+
+// Separate the print surface from the directory, PIN slips and any open profile.
+function printPreview(title,pages){
+  const box=opsDialog(title);
+  box.classList.add('paperPreview');
+  const body=box.querySelector('.opsBody');
+  body.innerHTML=pages.join('');
+  const print=document.createElement('button');
+  print.className='btn btn-filled';print.textContent='Print / Save PDF';
+  box.querySelector('header').insertBefore(print,box.querySelector('header button'));
+  print.onclick=()=>window.print();
+  const slips=document.body.classList.contains('print-pins');
+  document.body.classList.remove('print-pins');
+  document.body.classList.add('printingReport');
+  box.addEventListener('close',()=>{
+    document.body.classList.remove('printingReport');
+    if(slips)document.body.classList.add('print-pins');
+  });
+}
+function paperHeading(title,subtitle){
+  return '<div class="paperHeading"><img src="./school-logo.svg" alt="ICAN School"><div><h2>'+esc(title)+'</h2><p>'+esc(subtitle)+'</p></div></div>';
+}
+function staffOrder(a,b){
+  return (a.department||'').localeCompare(b.department||'')||a.name.localeCompare(b.name);
+}
+function receiptSheet(people){
+  // Deliberately discard the PIN even when called from the PIN-slip preview.
+  const roster=people.map(({name,department})=>({name,department})).sort(staffOrder);
+  if(!roster.length){snack('No active employees with issued PINs.','bad');return;}
+  const pages=[],size=14;
+  for(let i=0;i<roster.length;i+=size){
+    pages.push('<section class="paper">'+paperHeading('Attendance PIN receipt','ICAN School / '+todayKey()+' / Sheet '+(1+i/size)+' of '+Math.ceil(roster.length/size))+
+      '<p>By signing below, I confirm I received my personal attendance PIN and agree to keep it private.</p>'+
+      '<table class="receipts"><thead><tr><th style="width:7%">No.</th><th style="width:31%">Employee</th><th style="width:20%">Department</th><th style="width:16%">Date received</th><th>Signature</th></tr></thead><tbody>'+
+      roster.slice(i,i+size).map((e,j)=>'<tr><td>'+(i+j+1)+'</td><td>'+esc(e.name)+'</td><td>'+esc(e.department||'')+'</td><td></td><td></td></tr>').join('')+
+      '</tbody></table><p>Distributed by ____________________________ &nbsp; Signature ____________________________</p></section>');
+  }
+  printPreview('PIN receipt list',pages);
+}
+function printMonths(reports){
+  const pages=reports.slice().sort((a,b)=>staffOrder(a.employee,b.employee)).map(({employee:e,days})=>{
+    const month=new Date(days[0].date+'T12:00Z').toLocaleDateString('en-GB',{month:'long',year:'numeric',timeZone:'UTC'});
+    const total=duration(days.reduce((n,d)=>n+d.minutes,0));
+    const counts=[['Days with arrivals',days.filter(d=>d.events.some(p=>p.action==='In')).length],['Paired hours',total],
+      ['Late days',days.filter(d=>d.late).length],['Early departures',days.filter(d=>d.early).length],['Missing outs',days.filter(d=>d.missing).length]];
+    return '<section class="paper">'+paperHeading(e.name,[month,e.department,e.position].filter(Boolean).join(' / '))+
+      '<div class="paperStats">'+counts.map(([label,value])=>'<div><b>'+value+'</b>'+label+'</div>').join('')+'</div>'+
+      '<table><thead><tr><th style="width:13%">Day</th><th style="width:21%">Scheduled</th><th style="width:27%">Arrivals / departures</th><th style="width:12%">Worked</th><th>Notes</th></tr></thead><tbody>'+
+      days.map(d=>{
+        const off=d.notes[0]==='Off';
+        const punches=d.events.map(p=>esc(p.action)+' '+esc(hhmm(p.time))).join(' / ');
+        return '<tr><td>'+esc(shortDay(d.date).slice(0,6))+'</td><td>'+esc(off?'Off':(d.hours||'Default').replace(/\n/g,' / '))+'</td><td>'+punches+'</td><td>'+(d.minutes?duration(d.minutes):'')+'</td><td>'+esc(off?'':d.notes.join(' / '))+'</td></tr>';
+      }).join('')+'</tbody></table>'+
+      '<p>Attendance report / Cyprus time / '+todayKey()+'. Only completed punch pairs count towards hours. Check holidays, leave and incomplete records.</p></section>';
+  });
+  printPreview('Monthly attendance',pages);
+}
+function monthlyPrintDialog(){
+  const box=opsDialog('Monthly reports'),body=box.querySelector('.opsBody');
+  body.innerHTML='<p>One report per active employee, starting on a new page. To print just one person, open their profile.</p><form class="opsLine"><label>Month <input type="month" required></label><button class="btn btn-filled">Preview reports</button></form><p role="status"></p>';
+  const field=body.querySelector('input'),status=body.querySelector('[role=status]'),btn=body.querySelector('button');
+  field.value=($('dashDate').value||todayKey()).slice(0,7);
+  body.querySelector('form').onsubmit=async ev=>{
+    ev.preventDefault();if(btn.disabled)return;
+    btn.disabled=field.disabled=true;status.textContent='Preparing monthly attendance...';
+    try{
+      const result=await callV5('monthlyReports',[adminPin,field.value+'-01']);
+      if(!box.open)return;
+      if(!result.reports.length)throw Error('No active employee accounts.');
+      box.close();printMonths(result.reports);
+    }catch(e){status.textContent=e.message;btn.disabled=field.disabled=false;}
+  };
 }

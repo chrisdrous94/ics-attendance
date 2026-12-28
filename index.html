@@ -420,7 +420,7 @@ button:active{transform:scale(.98)}
 
     <!-- ================= DASHBOARD ================= -->
     <section class="view" id="view-dashboard">
-      <div class="overviewHead"><div><h2>Staff attendance</h2><p id="reportTime" role="status"></p></div><div class="opsLine"><button class="btn btn-tonal" id="reportManage">Employee profiles</button><button class="btn btn-danger" id="dashEvac">Evacuation</button></div></div><div class="dash-tools">
+      <div class="overviewHead"><div><h2>Staff attendance</h2><p id="reportTime" role="status"></p></div><div class="opsLine"><button class="btn btn-tonal" id="monthlyPrint">Monthly reports</button><button class="btn btn-tonal" id="reportManage">Employee profiles</button><button class="btn btn-danger" id="dashEvac">Evacuation</button></div></div><div class="dash-tools">
         <input type="date" id="dashDate" aria-label="Dashboard date">
         <button class="btn btn-tonal" id="todayReport">Today</button><button class="btn btn-tonal" id="dashRefresh">↻ Refresh</button>
         <span style="flex:1"></span>
@@ -1276,7 +1276,7 @@ function previewPins(slips,panel,refresh,reprint=false){
   var previousY=window.scrollY,previousList=$('empList').scrollTop;
   var preview=document.createElement('main');
   preview.className='pin-preview';
-  preview.innerHTML='<h1>Staff PIN slips</h1><p role="status"></p><div class="slip-actions"><button class="btn btn-filled" id="printPins">Print slips</button><button class="btn btn-tonal" id="closePins">Close and clear</button></div>';
+  preview.innerHTML='<h1>Staff PIN slips</h1><p role="status"></p><div class="slip-actions"><button class="btn btn-filled" id="printPins">Print slips</button><button class="btn btn-tonal" id="receiptBatch">Print receipt list</button><button class="btn btn-tonal" id="closePins">Close and clear</button></div>';
   preview.querySelector('p').textContent=slips.length+(reprint?' slips ready. PINs unchanged.':' new PINs issued.')+' Keep these slips private.';
   var page;
   slips.sort((a,b)=>a.department.localeCompare(b.department)||a.name.localeCompare(b.name));
@@ -1298,6 +1298,7 @@ function previewPins(slips,panel,refresh,reprint=false){
   document.body.append(preview);
   document.body.classList.add('print-pins');
   window.scrollTo(0,0);
+  $('receiptBatch').onclick=()=>receiptSheet(slips);
   $('printPins').onclick=()=>window.print();
   $('closePins').onclick=()=>{
     if(!confirm('Clear this preview? The PINs will stay active.'))return;
@@ -1490,7 +1491,7 @@ async function confirmEmployeeRemoval(target,reload,note){
 }
 
 var directoryView={query:'',filter:'all',top:0,page:0};
-async function manageEmployees(){var originY=window.scrollY;var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><button class="btn btn-filled" id="manualImport">Import staff manually</button><button class="btn btn-tonal" id="importRegister">Import from linked register</button><button class="btn btn-tonal" id="selectedPins" disabled>Print selected PINs</button><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><select id="empFilter" aria-label="Filter staff"><option value="all">All employees</option><option value="active">Active accounts</option><option value="archived">Archived accounts</option><option value="register">Register only</option></select><div class="directory-head"><p id="empCount" role="status">Loading employees...</p><button id="empReset" class="btn btn-tonal" hidden>Clear</button></div><div id="empList"></div></section><section class="employee-editor"><button class="btn btn-tonal" id="empBack">Back to directory</button><button class="btn btn-tonal" id="empProfile" hidden>Profile &amp; shifts</button><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div><button class="btn btn-danger" id="empDelete" hidden>Delete permanently</button></section></div>' ;var id='',staff=[],note=$('empNote');
+async function manageEmployees(){var originY=window.scrollY;var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><button class="btn btn-filled" id="manualImport">Import staff manually</button><button class="btn btn-tonal" id="importRegister">Import from linked register</button><button class="btn btn-tonal" id="receiptAll" disabled>PIN receipt list</button><button class="btn btn-tonal" id="selectedPins" disabled>Print selected PINs</button><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><select id="empFilter" aria-label="Filter staff"><option value="all">All employees</option><option value="active">Active accounts</option><option value="archived">Archived accounts</option><option value="register">Register only</option></select><div class="directory-head"><p id="empCount" role="status">Loading employees...</p><button id="empReset" class="btn btn-tonal" hidden>Clear</button></div><div id="empList"></div></section><section class="employee-editor"><button class="btn btn-tonal" id="empBack">Back to directory</button><button class="btn btn-tonal" id="empProfile" hidden>Profile &amp; shifts</button><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div><button class="btn btn-danger" id="empDelete" hidden>Delete permanently</button></section></div>' ;var id='',staff=[],note=$('empNote');
  window.scrollTo(0,0);
  var list=$('empList'),search=$('empSearch'),filterBox=$('empFilter'),editor=panel.querySelector('.employee-editor');
  var selected='',lastIndex=0,loaded=false;
@@ -1592,7 +1593,7 @@ async function manageEmployees(){var originY=window.scrollY;var panel=document.c
    staff=directory.staff;unmatched=directory.unmatched||[];
    staffList=staff.filter(e=>e.active).map(e=>e.name).sort((a,b)=>a.localeCompare(b));
    if(!document.body.classList.contains('print-pins'))render();
-   renderKiosk();$('issuePins').disabled=false;$('selectedPins').disabled=false;}catch(e){note.textContent=e.message;}}
+   renderKiosk();$('issuePins').disabled=false;$('selectedPins').disabled=false;$('receiptAll').disabled=false;}catch(e){note.textContent=e.message;}}
  async function save(revoke,archive){
    if(panel.inert||((revoke||archive)&&!id))return;
    var button=$(archive?'empArchive':revoke?'empRevoke':'empSave');
@@ -1617,6 +1618,7 @@ async function manageEmployees(){var originY=window.scrollY;var panel=document.c
    }catch(e){progress.reset();note.textContent=e.message;}
    finally{panel.inert=false;}
  }
+ $('receiptAll').onclick=()=>receiptSheet(staff.filter(e=>e.active&&e.hasPin));
  $('selectedPins').onclick=()=>selectedSlips(staff,panel,render,load);
  $('issuePins').onclick=async()=>{
    var mode=$('pinGroup').value;

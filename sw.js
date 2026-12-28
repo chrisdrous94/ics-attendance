@@ -1,5 +1,5 @@
 // Do not cache HTML containing QR links, authentication, attendance requests, or user data.
-const CACHE='ican-material-v10-static';
+const CACHE='ican-material-v11-static';
 const ASSETS=['./workspace.js','./workspace.css','./rescue.js','./school-logo.svg','./offline.html','./material.css','./icon-192.png','./icon-512.png','./manifest.webmanifest'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('ican-material-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

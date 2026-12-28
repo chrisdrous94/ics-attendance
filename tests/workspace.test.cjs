@@ -62,3 +62,19 @@ test('imported Staff hours are editable, formula input rejected',()=>{
   assert.throws(()=>api.editImportedHours({...v,hours:'=1'}));
   api.editImportedHours(v);assert.equal(tables.Staff.rows[1][2],v.hours);assert.throws(()=>api.editImportedHours(v));
 });
+test('bulk reporting separates active staff and reads the journal once',()=>{
+  const {api,tables,employee}=fixture();
+  api.employees=()=>[employee,{...employee,id:'b',name:'Second'},{...employee,id:'c',name:'Archived',active:false}];
+  tables.Attendance.rows.push(['','2024-02-01','ADMIN',employee.name,'In','08:00:00',''],
+    ['','2024-02-01','ADMIN',employee.name,'Out','15:30:00','']);
+  let reads=0;
+  const read=api.readAll;
+  api.readAll=sheet=>{reads++;return read(sheet);};
+  const {reports}=api.monthlyReports('2024-02-01');
+  assert.equal(reads,1);
+  assert.equal(reports.length,2);
+  assert.equal(reports[0].days.length,29);
+  assert.equal(reports[0].days[0].minutes,450);
+  assert.equal(reports[0].days[0].early,true);
+  assert.equal(reports[1].days[0].events.length,0);
+});

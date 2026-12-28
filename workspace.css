@@ -97,3 +97,29 @@
  .dash-tools .btn{font-size:13px;padding:8px 12px}
  .dash-tools input{min-width:0}
 }
+
+.paperPreview{width:min(920px,97vw)}
+.paperPreview .opsBody{overflow:auto}
+.paper{margin:0 auto 18px;background:white;color:#172c39;padding:7mm;min-width:175mm;text-align:left;font:9pt/1.26 Arial,sans-serif}
+.paper .paperHeading{display:flex;align-items:center;gap:6mm;margin-bottom:3mm}
+.paperHeading img{width:26mm;height:auto}
+.paper .paperHeading h2{color:#104c59;font:700 15pt/1.15 Arial,sans-serif}
+.paper p{margin:3mm 0;font:9pt/1.3 Arial,sans-serif;color:#263c49}
+.paperHeading p{margin:1mm 0}
+.paperStats{display:flex;justify-content:space-between;margin:3mm 0}
+.paperStats b{display:block;color:#104c59;font-size:12pt}
+.paper table{table-layout:fixed;border-collapse:collapse;width:100%;min-width:0}
+.paper table :is(td,th){border:1px solid #aebcc1;text-align:left;padding:1.2mm;white-space:normal;overflow-wrap:anywhere;font:8.5pt/1.16 Arial,sans-serif;color:#172c39;letter-spacing:normal;text-transform:none;background:white}
+.paper table th{background:#e8f1f0;font-weight:bold}
+.paper table.receipts td{height:12mm;font-size:10pt}
+.paper tr{break-inside:avoid}
+@media print{
+ body.printingReport>*:not(.paperPreview),.paperPreview>header{display:none!important}
+ html:has(.printingReport),body.printingReport,.printingReport .paperPreview,.paperPreview .opsBody{
+   display:block!important;position:static!important;height:auto!important;max-height:none!important;
+   width:100%!important;max-width:none!important;margin:0!important;padding:0!important;overflow:visible!important;
+   border:none!important;background:white!important;color:black!important;animation:none!important;color-scheme:light}
+ .paperPreview::backdrop{background:none}
+ .paper{margin:0;padding:0;min-width:0}
+ .paper+.paper{break-before:page}
+}

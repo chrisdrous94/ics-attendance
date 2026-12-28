@@ -98,6 +98,7 @@ function doPost(e) {
         break;
       case 'employeePunch': out = employeePunch(p[0],p[1],p[2],p[3],p[4]); break;
       case 'verifyPin':       out = { ok: adminOK(p[0]) };           break;
+      case 'monthlyReports': requireAdmin(p[0]); out=monthlyReports(p[1]); break;
       case 'employeeProfile': requireAdmin(p[0]); out=employeeProfile(p[1],p[2]); break;
       case 'changeShift': requireAdmin(p[0]); out=changeShift(p[1]); break;
       case 'editImportedHours': requireAdmin(p[0]); out=editImportedHours(p[1]); break;
@@ -295,26 +296,42 @@ function employeeProfile(id,date){
   validSchoolDate(date);
   var e=staffDirectory().staff.find(s=>s.id===id);
   if(!e)throw Error('Employee unavailable. Refresh the directory.');
-  var month=date.slice(0,7),map=shiftMap(),days=[],groups=new Map(),settings=getSettings(),now=new Date();
+  return buildMonth([e],date,true)[0];
+}
+function monthlyReports(date){
+  validSchoolDate(date);
+  var staff=staffDirectory().staff.filter(e=>e.active);
+  return {ok:true,reports:buildMonth(staff,date,false)};
+}
+// Index the month's punches once for the whole print run.
+function buildMonth(people,date,interactive){
+  var month=date.slice(0,7),map=shiftMap(),settings=getSettings(),now=new Date();
+  var today=dateKey(now),clock=timeKey(now).slice(0,5);
+  var groups=new Map(people.map(e=>[e.name,new Map()]));
   readAll(getSheet()).forEach((r,i)=>{
-    if(String(r[3]).trim()!==e.name)return;
+    var group=groups.get(String(r[3]).trim());
+    if(!group)return;
     var d=normDate(r[1]);
     if(!d||d.slice(0,7)!==month)return;
-    if(!groups.has(d))groups.set(d,[]);
-    groups.get(d).push(punchFromRow(r,i+2));
+    if(!group.has(d))group.set(d,[]);
+    group.get(d).push(punchFromRow(r,i+2));
   });
   var count=new Date(Date.UTC(+month.slice(0,4),+month.slice(5),0)).getUTCDate();
-  for(var i=1;i<=count;i++){
-    var d=month+'-'+pad(i),person=shiftOn(e,d,map);
-    var punches=(groups.get(d)||[]).sort((a,b)=>a.time.localeCompare(b.time)||a.row-b.row);
-    var row=monitorDay({date:d,punches:punches,settings:settings},[person],now).rows[0];
-    days.push({date:d,hours:person.hours,origin:person.origin,minutes:pairedMinutes(punches),
-      events:punches,notes:row?row.notes:[e.active?'Off':'Archived'],
-      late:!!(row&&row.late),missing:!!(row&&row.missingOut)});
-  }
-  var rules={};
-  map.forEach((value,k)=>{if(k.startsWith(e.id+'|'))rules[k.slice(e.id.length+1)]={hours:value.hours,version:value.version};});
-  return {ok:true,employee:e,days:days,rules:rules};
+  return people.map(e=>{
+    var days=[],group=groups.get(e.name);
+    for(var i=1;i<=count;i++){
+      var d=month+'-'+pad(i),person=shiftOn(e,d,map);
+      var punches=(group.get(d)||[]).sort((a,b)=>a.time.localeCompare(b.time)||a.row-b.row);
+      var row=monitorDay({date:d,punches:punches,settings:settings,today:today,clock:clock},[person],now).rows[0];
+      days.push({date:d,hours:row?row.hours:person.hours,origin:person.origin,minutes:pairedMinutes(punches),
+        events:interactive?punches:punches.map(p=>({action:p.action,time:p.time})),
+        notes:row?row.notes:[e.active?'Off':'Archived'],late:!!(row&&row.late),
+        early:!!(row&&row.early),missing:!!(row&&row.missingOut)});
+    }
+    var rules={};
+    if(interactive)map.forEach((value,k)=>{if(k.startsWith(e.id+'|'))rules[k.slice(e.id.length+1)]={hours:value.hours,version:value.version};});
+    return {ok:true,employee:e,days:days,rules:rules};
+  });
 }
 function editImportedHours(v){
   var lock=LockService.getScriptLock();lock.waitLock(15000);
@@ -413,8 +430,8 @@ function scheduleFor(hours,day,settings){
 }
 
 function monitorDay(res,people,now){
-  var day=new Date(res.date+'T12:00:00Z').getUTCDay(),today=dateKey(now);
-  var clock=res.date<today?'24:00':res.date>today?'00:00':timeKey(now).slice(0,5);
+  var day=new Date(res.date+'T12:00:00Z').getUTCDay(),today=res.today||dateKey(now);
+  var clock=res.date<today?'24:00':res.date>today?'00:00':res.clock||timeKey(now).slice(0,5);
   var grouped=new Map(),rows=[],flags={},late=0,early=0,missing=0,review=0;
   function minutes(t){return Number(t.slice(0,2))*60+Number(t.slice(3,5));}
   function mark(p,label){flags[p.row]=label;}
