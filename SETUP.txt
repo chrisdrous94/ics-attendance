@@ -15,3 +15,6 @@ NOTES
 LOCATION VERIFICATION
 Deploy both files together. Sign in and open Settings > School location. Use current location on a phone at reception or enter decimal map coordinates. Review the proposed 100 m radius and save. Test inside and outside before rollout. QR punches are blocked until configured.
 Employees must allow precise location on HTTPS for each QR punch. The server requires the reported distance plus reported accuracy to fit inside the radius, with accuracy at most 50 m. The app does not store employee coordinates. Browser locations can be spoofed. For denied permissions or poor indoor accuracy, reception can manually record attendance after verifying the employee in person.
+
+STAFF PIN SLIPS
+In Manage employees choose active staff without a PIN or replace PINs for all active staff. Search does not restrict issuance. New PINs take effect immediately and invalidate prior sessions for recipients. Print on portrait A4 or Letter at 100%, with headers and footers off. Cut along dashed lines. Reprint only while the preview is open. Closing, reloading or auto-locking clears the slips. If printing fails after closing, issue replacement PINs as needed. Keep the printer and print queue secure.

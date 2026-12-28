@@ -302,6 +302,29 @@ button:active{transform:scale(.98)}
   .quick .quick-primary{transition:none}
   .quick-primary:is([aria-busy=true],.recorded)::before{animation:none}
 }
+</style><style>
+.pin-tools,.slip-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px;margin:12px auto}
+.pin-tools select{font:inherit;color:inherit;background:var(--surface);padding:10px;border:1px solid var(--outline);border-radius:12px;max-width:100%}
+.pin-preview{max-width:840px;margin:auto;padding:20px;text-align:center}
+.slip-page{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:16px auto}
+.pin-slip{box-sizing:border-box;background:white;color:#162743;border:1px dashed #84909f;padding:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;overflow-wrap:anywhere;break-inside:avoid}
+.pin-slip img{width:80px;height:48px}
+.pin-slip strong{font-size:18px;line-height:1.15}
+.pin-slip span,.pin-slip small{font-size:13px;line-height:1.2}
+.pin-slip b{font:700 30px/1.1 monospace;letter-spacing:.18em;padding-left:.18em;color:#124a99}
+@media screen and (max-width:580px){.slip-page{grid-template-columns:1fr}}
+@media print{
+  @page{margin:10mm;size:portrait}
+  body.print-pins>*:not(.pin-preview),.pin-preview>*:not(.slip-page){display:none!important}
+  html:has(.print-pins),body.print-pins,.pin-preview{display:block!important;background:white!important;margin:0!important;padding:0!important;overflow:visible!important;height:auto!important;min-height:0!important;max-width:none!important}
+  .slip-page{margin:0;grid-auto-rows:61mm;break-inside:avoid}
+  .slip-page+.slip-page{break-before:page}
+  .pin-slip{padding:2mm;gap:1mm}
+  .pin-slip img{width:18mm;height:10.8mm}
+  .pin-slip strong{font-size:11pt}
+  .pin-slip span,.pin-slip small{font-size:9pt}
+  .pin-slip.long strong,.pin-slip.long span{font-size:8pt}
+}
 </style></head>
 <body>
 <div class="app" style="display:none">
@@ -1122,6 +1145,61 @@ async function employeePage(){
     grant=r.grant;
     if(r.name){show(r);}else if(session){localStorage.removeItem('ican_pin_session_v52');session='';login();}}catch(e){error(e);c.innerHTML='<button class="quick-primary" id="retryQuick">Retry connection</button>';$('retryQuick').onclick=start;}}start();
 }
-async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name or department" aria-label="Search staff"><div id="empList"></div></section><section class="employee-editor"><h2 id="empHeading">Add employee</h2><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div></section></div>' ;var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';};function edit(e){id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
- function render(){var list=$('empList');list.replaceChildren();staff.filter(e=>(e.name+' '+e.department).toLowerCase().includes($('empSearch').value.toLowerCase())).forEach(e=>{var b=document.createElement('button');b.className='btn btn-tonal';b.style.width='100%';b.innerHTML='<span class="directory-avatar">'+esc(initials(e.name))+'</span><span class="directory-text"><strong>'+esc(e.name)+'</strong><small>'+esc(e.department||'No department')+' · '+(e.hasPin?'PIN set':'No PIN')+'</small></span><span class="directory-status">'+(e.active?'Active':'Archived')+'</span>';b.onclick=()=>{edit(e);if(innerWidth<740)document.querySelector('.employee-editor').scrollIntoView({behavior:'smooth',block:'start'});};list.append(b);});}async function load(){try{staff=(await callV5('listEmployees',[adminPin])).staff;render();}catch(e){note.textContent=e.message;}}async function save(revoke,archive){if((revoke||archive)&&!id)return;try{await callV5('saveEmployee',[adminPin,{id:id,name:$('editName').value,department:$('editDept').value,pin:$('editPin').value,active:archive?false:$('editActive').checked,revoke:revoke}]);note.textContent='Saved';edit(null);await load();}catch(e){note.textContent=e.message;}}$('empSearch').oninput=render;$('empNew').onclick=()=>{edit(null);$('editName').focus();};$('empSave').onclick=()=>save(false,false);$('empRevoke').onclick=()=>{if(confirm('Revoke employee sessions?'))save(true,false);};$('empArchive').onclick=()=>{if(confirm('Archive employee and retain attendance history?'))save(true,true);};edit(null);await load();}
+function previewPins(slips,panel){
+  var preview=document.createElement('main');
+  preview.className='pin-preview';
+  preview.innerHTML='<h1>Staff PIN slips</h1><p role="status"></p><div class="slip-actions"><button class="btn btn-filled" id="printPins">Print slips</button><button class="btn btn-tonal" id="closePins">Close and clear</button></div>';
+  preview.querySelector('p').textContent=slips.length+' PINs issued. Print before closing or the five-minute admin lock. Keep these slips private.';
+  var page;
+  slips.sort((a,b)=>a.department.localeCompare(b.department)||a.name.localeCompare(b.name));
+  slips.forEach((staff,i)=>{
+    if(i%8===0){
+      page=document.createElement('section');
+      page.className='slip-page';
+      preview.append(page);
+    }
+    var card=document.createElement('article');
+    card.className='pin-slip'+(staff.name.length+staff.department.length>70?' long':'');
+    card.innerHTML='<img src="./school-logo.svg" alt="ICAN School"><strong></strong><span></span><small>Personal attendance PIN</small><b></b><small>Scan at reception. Keep your PIN private.</small>';
+    card.querySelector('strong').textContent=staff.name;
+    card.querySelector('span').textContent=staff.department;
+    card.querySelector('b').textContent=staff.pin;
+    page.append(card);
+  });
+  panel.style.display='none';
+  document.body.append(preview);
+  document.body.classList.add('print-pins');
+  window.scrollTo(0,0);
+  $('printPins').onclick=()=>window.print();
+  $('closePins').onclick=()=>{
+    if(!confirm('Clear these slips? You cannot reopen them. The new PINs will stay active.'))return;
+    preview.replaceChildren();
+    preview.remove();
+    document.body.classList.remove('print-pins');
+    panel.style.display='';
+    $('issuePins').focus();
+  };
+}
+async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name or department" aria-label="Search staff"><div id="empList"></div></section><section class="employee-editor"><h2 id="empHeading">Add employee</h2><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div></section></div>' ;var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';};function edit(e){id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
+ function render(){var list=$('empList');list.replaceChildren();staff.filter(e=>(e.name+' '+e.department).toLowerCase().includes($('empSearch').value.toLowerCase())).forEach(e=>{var b=document.createElement('button');b.className='btn btn-tonal';b.style.width='100%';b.innerHTML='<span class="directory-avatar">'+esc(initials(e.name))+'</span><span class="directory-text"><strong>'+esc(e.name)+'</strong><small>'+esc(e.department||'No department')+' · '+(e.hasPin?'PIN set':'No PIN')+'</small></span><span class="directory-status">'+(e.active?'Active':'Archived')+'</span>';b.onclick=()=>{edit(e);if(innerWidth<740)document.querySelector('.employee-editor').scrollIntoView({behavior:'smooth',block:'start'});};list.append(b);});}async function load(){try{staff=(await callV5('listEmployees',[adminPin])).staff;render();$('issuePins').disabled=false;}catch(e){note.textContent=e.message;}}async function save(revoke,archive){if((revoke||archive)&&!id)return;try{await callV5('saveEmployee',[adminPin,{id:id,name:$('editName').value,department:$('editDept').value,pin:$('editPin').value,active:archive?false:$('editActive').checked,revoke:revoke}]);note.textContent='Saved';edit(null);await load();}catch(e){note.textContent=e.message;}}
+ $('issuePins').onclick=async()=>{
+   var mode=$('pinGroup').value;
+   var count=staff.filter(e=>e.active&&(mode==='all'||!e.hasPin)).length;
+   if(!count){note.textContent='No active employees need a PIN in this group.';return;}
+   var warning=mode==='all'?'This replaces every active employee?s PIN and signs them out.':'Employees with a PIN will keep it.';
+   if(!confirm('Issue '+count+' new PINs? '+warning+' Search filters do not apply. Print before closing the preview.'))return;
+   var controls=Array.from(panel.querySelectorAll('button,input,select')).filter(el=>!el.disabled);
+   controls.forEach(el=>el.disabled=true);
+   note.textContent='Creating PINs...';
+   try{
+     var result=await callV5('issuePins',[adminPin,mode]);
+     if(result.slips.length){
+       previewPins(result.slips,panel);
+       note.textContent='New PINs issued.';
+       edit(null);
+     }else note.textContent='No PINs needed.';
+   }catch(e){note.textContent=e.message+' Check the directory before trying again.';}
+   finally{controls.forEach(el=>el.disabled=false);await load();}
+ };
+ $('empSearch').oninput=render;$('empNew').onclick=()=>{edit(null);$('editName').focus();};$('empSave').onclick=()=>save(false,false);$('empRevoke').onclick=()=>{if(confirm('Revoke employee sessions?'))save(true,false);};$('empArchive').onclick=()=>{if(confirm('Archive employee and retain attendance history?'))save(true,true);};edit(null);await load();}
 </script></body></html>

@@ -93,6 +93,7 @@ function doPost(e) {
       
       case 'listEmployees': requireAdmin(p[0]); out={ok:true,staff:employees().map(x=>({id:x.id,name:x.name,department:x.department,active:x.active,hasPin:!!x.hash}))}; break;
       case 'saveEmployee': requireAdmin(p[0]); out=saveEmployee(p[1]); break;
+      case 'issuePins': requireAdmin(p[0]); out=issuePins(p[1]); break;
       case 'employeeLogout': out = employeeLogout(p[0]); break;
       case 'employeeStatus': out = employeeStatus(p[0],p[1]); break;
       case 'schoolSite':
@@ -401,6 +402,40 @@ function employeePunch(session,grant,action,id,position){
  st.state=action;st.time=time;st.recent.push({id:useId,action:action,time:time,at:now.getTime()});
  var update={'V7_DIRTY':'0'};update[v7Key(name)]=JSON.stringify(st);props.setProperties(update);return {ok:true,time:time,action:action};
  }finally{lock.releaseLock();}
+}
+function issuePins(mode){
+  if(mode!=='all' && mode!=='missing')throw Error('Choose a PIN group.');
+  var lock=LockService.getScriptLock();
+  lock.waitLock(20000);
+  try{
+    var staff=employeesRaw(), existing=staff.filter(e=>e.hash);
+    var targets=staff.filter(e=>e.active && (mode==='all'||!e.hash));
+    if(!targets.length)return {ok:true,slips:[]};
+    if(existing.length+targets.length>10000)throw Error('Not enough unused four-digit PINs.');
+    var tried=new Set(), slips=[];
+    targets.forEach(function(e){
+      var pin;
+      // Draw without replacement and exclude existing PINs, including archived accounts.
+      while(true){
+        var n=parseInt(Utilities.getUuid().slice(0,8),16);
+        if(n>=4294960000)continue;
+        pin=String(n%10000).padStart(4,'0');
+        if(tried.has(pin))continue;
+        tried.add(pin);
+        if(!existing.some(x=>x.hash===sign('pin:'+x.id+':'+pin)))break;
+      }
+      e.next=[sign('pin:'+e.id+':'+pin),Utilities.getUuid(),0,0];
+      slips.push({name:e.name,department:e.department,pin:pin});
+    });
+    // Commit credentials together. Only hashes and new session versions go into the sheet.
+    var cache=CacheService.getScriptCache();
+    cache.remove('v7-roster');
+    empSheet().getRange(2,5,staff.length,4).setValues(
+      staff.map(e=>e.next||[e.hash,e.version,e.fails,e.until]));
+    SpreadsheetApp.flush();
+    cache.remove('v7-roster');
+    return {ok:true,slips:slips};
+  }finally{lock.releaseLock();}
 }
 function quickLogin(pin,qr){
  checkGrant(qr); if(typeof pin!=='string'||!/^\d{4}$/.test(pin))throw Error('Enter four digits');
