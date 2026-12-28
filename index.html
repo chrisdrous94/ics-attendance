@@ -377,7 +377,8 @@ button:active{transform:scale(.98)}
 .pin-picker label:has(:checked){background:var(--secondary-container);color:var(--on-secondary-container)}
 .pin-picker input[type=checkbox]{width:20px;height:20px;accent-color:var(--primary);flex-shrink:0}
 .pin-picker small{display:block}
-</style></head>
+</style><link rel="stylesheet" href="./workspace.css">
+</head>
 <body>
 <div class="app" style="display:none">
   <header class="topbar">
@@ -412,28 +413,24 @@ button:active{transform:scale(.98)}
       <div class="searchbar">
         <input id="search" type="search" placeholder="Search your name" autocomplete="off" aria-label="Search staff">
       </div>
-      <div class="staff-grid" id="staffGrid">
+      <button id="emergency" class="btn btn-danger">Evacuation</button><div class="staff-grid" id="staffGrid">
         <div class="empty"><b>Connecting…</b>Loading staff from your sheet</div>
       </div>
     </section>
 
     <!-- ================= DASHBOARD ================= -->
     <section class="view" id="view-dashboard">
-      <div class="section-title"><h2>Attendance overview</h2></div><div class="dash-tools">
+      <div class="overviewHead"><div><h2>Staff attendance</h2><p id="reportTime" role="status"></p></div><div class="opsLine"><button class="btn btn-tonal" id="reportManage">Employee profiles</button><button class="btn btn-danger" id="dashEvac">Evacuation</button></div></div><div class="dash-tools">
         <input type="date" id="dashDate" aria-label="Dashboard date">
-        <button class="btn btn-tonal" id="dashRefresh">↻ Refresh</button>
+        <button class="btn btn-tonal" id="todayReport">Today</button><button class="btn btn-tonal" id="dashRefresh">↻ Refresh</button>
         <span style="flex:1"></span>
-        <button class="btn btn-tonal" id="dashLock">Lock 🔒</button>
       </div>
-      <div class="stats">
-        <div class="stat s-present"><div class="lbl">Present now</div><div class="val" id="stPresent">–</div></div>
-        <div class="stat"><div class="lbl">Signed out</div><div class="val" id="stOut">–</div></div>
-        <div class="stat s-late"><div class="lbl">Late arrivals</div><div class="val" id="stLate">–</div></div>
-        <div class="stat s-total"><div class="lbl">Total punches</div><div class="val" id="stTotal">–</div></div>
-      </div>
-      <details class="card" id="shiftReport">
+      <div class="stats"><button class="stat" data-metric="present" style="--accent:#16865b" aria-pressed="false"><span class="lbl">On site</span><span class="val" id="stPresent">-</span></button><button class="stat" data-metric="missingIn" style="--accent:#d8692c" aria-pressed="false"><span class="lbl">Missing in</span><span class="val" id="stOut">-</span></button><button class="stat" data-metric="late" style="--accent:#d4a012" aria-pressed="false"><span class="lbl">Late arrivals</span><span class="val" id="stLate">-</span></button><button class="stat" data-metric="early" style="--accent:#7876bc" aria-pressed="false"><span class="lbl">Left early</span><span class="val" id="stEarly">-</span></button><button class="stat" data-metric="missingOut" style="--accent:#c44c50" aria-pressed="false"><span class="lbl">Missing out</span><span class="val" id="stMiss">-</span></button><button class="stat" data-metric="review" style="--accent:#2878b1" aria-pressed="false"><span class="lbl">Review</span><span class="val" id="stReview">-</span></button></div>
+      <div id="weekPanel" hidden><div><h3>Daily arrivals</h3><span class="muted">Distinct staff over 7 days</span><div id="weekTrend"></div></div><div><h3>Previous missing clock-outs</h3><div id="previousMisses"></div></div></div>
+      <details class="card" id="shiftReport" open>
         <summary id="shiftSummary" style="cursor:pointer;font-weight:600">Daily shift report</summary>
-        <p class="hint">Current Staff hours, Monday to Friday unless specified. Defaults apply to missing schedules. Check leave and holidays before following up. Early departures are confirmed at shift end.</p>
+        <div class="opsLine"><input type="search" id="reportSearch" placeholder="Search employees or exceptions" aria-label="Filter report"><select id="reportDept" aria-label="Department"><option value="">All departments</option></select></div>
+        <p class="hint">Select a name for history and corrections. Check leave and holidays before following up. Early departures are confirmed at shift end.</p>
         <div class="tbl-wrap" style="max-height:430px;overflow:auto">
           <table aria-label="Daily shift report">
             <thead><tr><th>Employee</th><th>Expected hours</th><th>First in</th><th>Last out</th><th>Attendance</th></tr></thead>
@@ -442,7 +439,7 @@ button:active{transform:scale(.98)}
         </div>
       </details>
       <div class="tbl-wrap">
-        <table aria-label="Attendance log">
+        <h3 style="padding:14px">Punch log &middot; <span id="stTotal">-</span></h3><table aria-label="Attendance log">
           <thead><tr><th>Staff</th><th>Action</th><th>Time</th><th>Source</th><th style="width:96px">Edit</th></tr></thead>
           <tbody id="dashRows"><tr><td colspan="5" style="text-align:center;color:var(--on-surface-var);padding:34px">No data yet</td></tr></tbody>
         </table>
@@ -452,7 +449,7 @@ button:active{transform:scale(.98)}
     <!-- ================= SETTINGS ================= -->
     <section class="view" id="view-settings"><div class="section-title"><h2>Settings</h2></div>
       <div class="card">
-        <h2>Connection</h2>
+        <h2>Display and offline access</h2><label>Theme <select id="themeChoice"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><p class="hint" id="backupTime">Preparing encrypted register...</p></div><div class="card"><h2>Connection</h2>
         <p class="hint">The server is configured in index.html.</p>
         <div class="field">
           <label for="scriptUrl">Apps Script deployment URL</label>
@@ -524,23 +521,10 @@ button:active{transform:scale(.98)}
   </div>
 </div>
 
-<!-- Edit time dialog -->
-<div class="scrim" id="editScrim" role="dialog" aria-modal="true" aria-labelledby="editTitle">
-  <div class="dialog">
-    <h3 id="editTitle">Edit punch time</h3>
-    <p id="editWho"></p>
-    <div class="field"><label for="editTime">New time</label><input id="editTime" type="time" step="60"></div>
-    <div class="btn-row">
-      <button class="btn btn-danger" id="editDelete">Delete punch</button>
-      <span style="flex:1"></span>
-      <button class="btn btn-tonal" id="editCancel">Cancel</button>
-      <button class="btn btn-filled" id="editSave">Save</button>
-    </div>
-  </div>
-</div>
-
 <div class="snackbar" id="snackbar" role="status"></div>
 
+<script src="./rescue.js"></script>
+<script src="./workspace.js"></script>
 <script>
 'use strict';
 /* =========================================================
@@ -560,15 +544,15 @@ var settings  = { lateTime:'08:35', earlyTime:'16:00', kioskTitle:'ICAN Attendan
 var serverPunches = [];      // today's punches already on the sheet
 var isSyncing = false;
 var currentView = 'kiosk';
-var editTarget = null;
+
 var pinResolve = null;
 
 var $ = function(id){ return document.getElementById(id); };
 
 // ---------- helpers ----------
 function pad(n){ return ('0'+n).slice(-2); }
-function todayKey(){ var d=new Date(); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
-function nowTime(){ var d=new Date(); return pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds()); }
+function todayKey(){ return schoolDate(); }
+function nowTime(){ return clockLabel(Date.now()); }
 function hhmm(t){ return String(t||'').slice(0,5); }
 function initials(name){
   return String(name).trim().split(/\s+/).slice(0,2).map(function(w){return w[0]||'';}).join('').toUpperCase();
@@ -691,7 +675,7 @@ function pushPending(){
 function pullToday(){
   if(!navigator.onLine || !scriptUrl) return Promise.resolve();
   return api('getPunchesByDate',[todayKey(),adminPin]).then(function(res){
-    if(res && res.ok && Array.isArray(res.punches)){ serverPunches = res.punches; }
+    if(res && res.ok && res.date===todayKey() && Array.isArray(res.punches)){ serverPunches = res.punches;lastRefresh=Date.now();acceptSnapshot(res); }
   });
 }
 
@@ -700,7 +684,7 @@ function mergedToday(){
   return dbAll('punches').then(function(local){
     var localToday = local.filter(function(p){ return p.date===todayKey(); });
     var pendingOnly = localToday.filter(function(p){ return p.syncedFlag!=='yes'; });
-    var all = serverPunches.concat(pendingOnly.map(function(p){
+    var all = serverPunches.filter(p=>!p.date||p.date===todayKey()).concat(pendingOnly.map(function(p){
       return { name:p.name, action:p.action, time:p.time, timestamp:p.timestamp, pending:true };
     }));
     all.sort(function(a,b){ return String(a.time).localeCompare(String(b.time)); });
@@ -717,16 +701,23 @@ function renderKiosk(){
     return;
   }
   if(!staffList.length){
-    grid.innerHTML = '<div class="empty"><b>No staff found</b>Add staff names in column D of the sheet, then refresh.</div>';
+    grid.innerHTML = '<div class="empty"><b>No staff found</b>Add an account in Manage employees.</div>';
     return;
   }
   mergedToday().then(function(today){
-    var lastByName = {};
+    var lastByName = Object.create(null);
     today.forEach(function(p){
       var prev = lastByName[p.name];
       if(!prev || String(p.time)>=String(prev.time)) lastByName[p.name]=p;
     });
 
+    kioskState=lastByName;
+    drawStaff();
+  });
+}
+var kioskState=Object.create(null);
+function drawStaff(){
+    var grid=$('staffGrid'),lastByName=kioskState;
     var q = $('search').value.trim().toLowerCase();
     var shown = q ? staffList.filter(function(n){ return n.toLowerCase().indexOf(q)>-1; }) : staffList;
 
@@ -753,7 +744,6 @@ function renderKiosk(){
         + '<span class="st">'+esc(status)+'</span>'
         + '</button>';
     }).join('');
-  });
 }
 
 function punch(name, currentState){
@@ -766,6 +756,7 @@ function punch(name, currentState){
   dbPut('punches',rec).then(function(saved){ if(!saved){snack('Could not save attendance','bad');return;}
     snack(name+' · '+action+' · saved locally, pending sync','');
     $('search').value='';
+    if(currentSnapshot?.date===todayKey())acceptSnapshot({date:todayKey(),punches:serverPunches.filter(p=>p.date===todayKey()),asOf:currentSnapshot.stamp});
     renderKiosk();
     pushPending();
   });
@@ -774,8 +765,8 @@ function punch(name, currentState){
 // ---------- clock ----------
 function tickClock(){
   var d = new Date();
-  $('clockTime').textContent = pad(d.getHours())+':'+pad(d.getMinutes());
-  $('clockDate').textContent = d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'});
+  $('clockTime').textContent = nowTime().slice(0,5);
+  $('clockDate').textContent = d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long',timeZone:schoolZone});
 }
 
 // ---------- PIN ----------
@@ -822,10 +813,10 @@ function loadDashboard(){
   refreshButton.disabled=true;
   refreshButton.textContent='Refreshing...';
   if(!refreshing){
-    displayedDate='';
-    $('shiftRows').replaceChildren();
+    displayedDate='';reportState=null;$('weekPanel').hidden=true;$('reportTime').textContent='Loading...';
+    $('shiftRows').innerHTML='<tr><td colspan="5">'+skeleton()+'</td></tr>';
     $('shiftSummary').textContent='Loading shift report...';
-    ['stPresent','stOut','stLate','stTotal'].forEach(id=>$(id).textContent='-');
+    ['stPresent','stOut','stLate','stTotal','stMiss','stEarly','stReview'].forEach(id=>$(id).textContent='-');
     $('dashRows').innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--on-surface-var);padding:34px">Loading…</td></tr>';
   }
   api('getDashboard',[adminPin,date,true]).then(function(res){
@@ -836,8 +827,9 @@ function loadDashboard(){
       snack('Refresh failed. Showing the previous report.','bad');
       return;
     }
-    $('shiftSummary').textContent='Shift report unavailable. Check the Apps Script deployment.';
+    if(!res?.monitor)$('shiftSummary').textContent='Shift report unavailable. Check the Apps Script deployment.';
     if(!res || !res.ok){
+      $('shiftRows').replaceChildren();$('reportTime').textContent='Could not refresh';
       var msg = res && res.error ? res.error : 'Could not reach Apps Script';
       $('dashRows').innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--error);padding:34px">'+esc(msg)+'</td></tr>';
       if(res && /PIN/i.test(String(res.error||''))){ adminPin=''; sessionStorage.removeItem('ican_pin'); }
@@ -846,28 +838,10 @@ function loadDashboard(){
     if(res.settings) applySettings(res.settings);
     displayedDate=date;
     var punches = res.punches || [];
-    var staff = res.staff || staffList;
 
-    // stats
-    var lastByName = {};
-    punches.forEach(function(p){
-      var prev = lastByName[p.name];
-      if(!prev || String(p.time)>=String(prev.time)) lastByName[p.name]=p;
-    });
-    var present = 0;
-    Object.keys(lastByName).forEach(function(n){ if(lastByName[n].action==='In') present++; });
     var report=res.monitor;
-    if(report){
-      $('shiftSummary').textContent='Daily shifts | '+report.late+' late, '+report.early+' early, '+report.missing+' missing punches, '+report.review+' to review';
-      $('shiftRows').innerHTML=report.rows.map(r=>'<tr><td><b>'+esc(r.name)+'</b></td>'
-        +'<td style="white-space:pre-line">'+esc(r.hours)+'</td><td>'+esc(r.arrival||'-')+'</td><td>'+esc(r.departure||'-')+'</td>'
-        +'<td style="white-space:normal">'+r.notes.map(note=>r.issue?'<b>'+esc(note)+'</b>':esc(note)).join('<br>')+'</td></tr>').join('')
-        ||'<tr><td colspan="5">No scheduled shifts or punches.</td></tr>';
-    }
-    $('stPresent').textContent = present;
-    $('stOut').textContent = Math.max(staff.length - present, 0);
-    $('stLate').textContent = report?report.late:'-';
     $('stTotal').textContent = punches.length;
+    if(res.monitor&&res.directory)paintOverview(res);else{$('shiftRows').replaceChildren();$('reportTime').textContent='Update the Apps Script deployment.';}
 
     // rows (newest first)
     if(!punches.length){
@@ -891,33 +865,9 @@ function loadDashboard(){
 }
 
 function openEdit(btn){
-  editTarget = {
-    row: Number(btn.getAttribute('data-edit')),
-    name: btn.getAttribute('data-name'),
-    action: btn.getAttribute('data-action'),
-    time: btn.getAttribute('data-time')
-  };
-  $('editWho').textContent = editTarget.name+' — '+editTarget.action+' at '+hhmm(editTarget.time);
-  $('editTime').value = hhmm(editTarget.time);
-  $('editScrim').classList.add('show');
-}
-function closeEdit(){ $('editScrim').classList.remove('show'); editTarget=null; }
-function saveEdit(){
-  if(!editTarget) return;
-  var t = $('editTime').value;
-  if(!t){ snack('Pick a time','bad'); return; }
-  api('updatePunchTime',[adminPin, editTarget.row, t]).then(function(res){
-    if(res && res.ok){ snack('Time updated','good'); closeEdit(); loadDashboard(); pullToday().then(renderKiosk); }
-    else snack((res&&res.error)||'Update failed','bad');
-  });
-}
-function deleteEdit(){
-  if(!editTarget) return;
-  if(!confirm('Delete this punch for '+editTarget.name+'?')) return;
-  api('deletePunch',[adminPin, editTarget.row]).then(function(res){
-    if(res && res.ok){ snack('Punch deleted','good'); closeEdit(); loadDashboard(); pullToday().then(renderKiosk); }
-    else snack((res&&res.error)||'Delete failed','bad');
-  });
+  var previous=reportState?.punches.find(p=>p.row===Number(btn.dataset.edit));
+  if(previous)punchEditor(null,previous.date,previous);
+  else snack('Refresh the dashboard to edit this record.','bad');
 }
 
 // ---------- settings ----------
@@ -1000,8 +950,9 @@ function reallySetView(name){
 }
 
 // ---------- boot ----------
+var databaseReady;
 function boot(initial){
-  openDB().then(function(d){
+  databaseReady=openDB().then(function(d){
     db = d;
     tickClock(); setInterval(tickClock, 15000);
 
@@ -1010,15 +961,12 @@ function boot(initial){
       var card = e.target.closest('.staff-card');
       if(card && adminPin) punch(card.getAttribute('data-name'), card.getAttribute('data-state'));
     });
-    $('search').addEventListener('input', renderKiosk);
+    $('search').addEventListener('input',drawStaff);
     document.querySelectorAll('[data-nav]').forEach(function(b){
       b.addEventListener('click', function(){ setView(b.getAttribute('data-nav')); });
     });
     $('dashRefresh').addEventListener('click', loadDashboard);
     $('dashDate').addEventListener('change', loadDashboard);
-    $('dashLock').addEventListener('click', function(){
-      adminPin=''; sessionStorage.removeItem('ican_pin'); location.reload();
-    });
     $('dashRows').addEventListener('click', function(e){
       var btn = e.target.closest('[data-edit]'); if(btn) openEdit(btn);
     });
@@ -1026,10 +974,6 @@ function boot(initial){
     $('pinCancel').addEventListener('click', function(){ closePin(false); });
     $('pinInput').addEventListener('keydown', function(e){ if(e.key==='Enter') submitPin(); });
     $('pinScrim').addEventListener('click', function(e){ if(e.target===this) closePin(false); });
-    $('editSave').addEventListener('click', saveEdit);
-    $('editCancel').addEventListener('click', closeEdit);
-    $('editDelete').addEventListener('click', deleteEdit);
-    $('editScrim').addEventListener('click', function(e){ if(e.target===this) closeEdit(); });
     $('btnSaveUrl').addEventListener('click', saveUrl);
     $('btnSaveSettings').addEventListener('click', saveOptions);
     $('btnForceSync').addEventListener('click', function(){
@@ -1049,7 +993,6 @@ function boot(initial){
       renderKiosk();
       pushPending();
       setInterval(function(){ pushPending(); }, 60000);
-      setInterval(function(){ pullToday().then(function(){ if(currentView==='kiosk') renderKiosk(); }); }, 120000);
     } else {
       updateSyncPill('offline','Not connected');
       renderKiosk();
@@ -1058,6 +1001,7 @@ function boot(initial){
   });
 }
 document.addEventListener('DOMContentLoaded', function(){
+  document.documentElement.dataset.theme=localStorage.getItem('schoolTheme')||'auto';
   registerApp();
   if(new URLSearchParams(location.search).has('qr')) { employeePage(); return; }
   protectedEntry();
@@ -1066,10 +1010,25 @@ async function protectedEntry(){
  var panel=document.createElement('main');panel.className='quick public-home';
  panel.innerHTML='<header><img class="school-logo" width="140" height="84" src="./school-logo.svg" alt="ICAN School"></header><div class="quick-card"><h1>Staff attendance</h1><div id="qrImage" hidden></div><p id="qrTimer">Scan the QR code at reception to clock in or out.</p><button id="installApp" class="quick-link" hidden>Install attendance app</button></div><details class="reception-gate"><summary>Reception access</summary><form id="gateForm"><label for="gatePin">Administrator password</label><input type="password" id="gatePin" required autocomplete="current-password"><button class="quick-primary" id="gateGo">Unlock</button></form><p id="gateError" role="status"></p></details>';document.body.append(panel);
  bindInstall();
+ if(localStorage.getItem('schoolEmergency')){
+   var rescue=document.createElement('button');rescue.className='quick-link';rescue.textContent='Saved evacuation register';
+   rescue.onclick=Rescue.unlock;panel.append(rescue);
+ }
  var key=localStorage.getItem('receptionKey');
  var stop=key ? stationPage(key) : function(){};
+ var emergencyLogin=false;
+ var emergencyAccess=document.createElement('button');
+ emergencyAccess.className='btn btn-danger';
+ emergencyAccess.textContent='Emergency evacuation';
+ emergencyAccess.onclick=()=>{
+   emergencyLogin=true;
+   panel.querySelector('details').open=true;
+   $('gateGo').textContent='Unlock evacuation register';
+   $('gatePin').focus();
+ };
+ panel.querySelector('details').after(emergencyAccess);
  var unlocking=false;
- async function unlock(pin){if(unlocking)return;unlocking=true;var note=$('gateError');note.textContent='Checking…';$('gateGo').disabled=true;$('gateGo').setAttribute('aria-busy','true');try{if(!scriptUrl){throw Error('Server URL is missing. Configure DEFAULT_SCRIPT_URL in index.html.');}var r=await api('getDashboard',[pin,todayKey()]);if(!r||!r.ok)throw Error('Access denied or connection unavailable.');adminPin=pin;stop();panel.remove();document.querySelector('.app').style.display='';startProtected(r);}catch(e){adminPin='';sessionStorage.removeItem('ican_pin');note.textContent=e.message;panel.querySelector('details').open=true;}finally{unlocking=false;if($('gateGo')){$('gateGo').disabled=false;$('gateGo').removeAttribute('aria-busy');}}}
+ async function unlock(pin){if(unlocking)return;unlocking=true;var note=$('gateError');note.textContent='Checking…';$('gateGo').disabled=true;$('gateGo').setAttribute('aria-busy','true');try{if(!scriptUrl){throw Error('Server URL is missing. Configure DEFAULT_SCRIPT_URL in index.html.');}var r=await api('getDashboard',[pin,todayKey()]);if(!r||!r.ok)throw Error('Access denied or connection unavailable.');adminPin=pin;stop();panel.remove();document.querySelector('.app').style.display='';startProtected(r);if(emergencyLogin)beginEvacuation(true);}catch(e){adminPin='';sessionStorage.removeItem('ican_pin');note.textContent=e.message;panel.querySelector('details').open=true;}finally{unlocking=false;if($('gateGo')){$('gateGo').disabled=false;$('gateGo').removeAttribute('aria-busy');}}}
  $('gateForm').onsubmit=function(e){e.preventDefault();unlock($('gatePin').value);};
 }
 async function manageTablets(){
@@ -1090,6 +1049,7 @@ async function manageTablets(){
     state.paired.forEach((paired,i)=>{
       var slot=i+1,row=document.createElement('div'),label=document.createElement('strong');
       label.textContent='Tablet '+slot+' - '+(state.current===slot?'This browser':paired?'Paired':'Available');
+      if(paired&&state.seen)label.textContent+=state.seen[i]?' / Last QR '+clockLabel(state.seen[i]):' / No recent QR';
       row.className='pin-tools';
       row.append(label);
       function add(action,title){
@@ -1121,6 +1081,7 @@ async function manageTablets(){
 }
 function startProtected(initial){
   boot(initial);
+  initWorkspace(initial);
   bindLocation(initial);
   var bar=document.createElement('div');bar.className='workspace-actions';
   var btn=document.createElement('button');
@@ -1136,7 +1097,7 @@ function startProtected(initial){
   resetIdle();
   window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
   var manage=document.createElement('button');manage.className='btn btn-tonal';manage.textContent='Manage employees';manage.onclick=()=>manageEmployees();
-  bar.append(btn,manage);
+  bar.append(btn,manage,$('emergency'));
   if(localStorage.getItem('receptionKey')){
     var display=document.createElement('button');
     display.className='btn btn-tonal';display.textContent='Lock & show QR';
@@ -1154,9 +1115,10 @@ var qrLoader;
 function loadQr(){if(window.QRCode)return Promise.resolve();if(!qrLoader)qrLoader=new Promise((resolve,reject)=>{var sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';sc.onload=resolve;sc.onerror=()=>{qrLoader=null;sc.remove();reject(Error('QR generator unavailable. Check your internet connection.'));};document.head.append(sc);});return qrLoader;}
 async function callV5(fn,args){var r=await api(fn,args);if(!r||!r.ok)throw Error(r&&r.error||'Connection unavailable');return r;}
 function stationPage(key){
+  var tools=displayTools();
   var stopped=false,timer,refresh,box=$('qrImage'),status=$('qrTimer');
   function clear(){clearInterval(timer);box.hidden=true;box.replaceChildren();}
-  function stop(){stopped=true;clearTimeout(refresh);clear();}
+  function stop(){tools.stop();stopped=true;clearTimeout(refresh);clear();}
   async function rotate(){
     try{
       var started=performance.now();
@@ -1169,7 +1131,7 @@ function stationPage(key){
       var next=document.createElement('div');
       new QRCode(next,{text:u.href,width:320,height:320,correctLevel:QRCode.CorrectLevel.M});
       clear();
-      box.replaceChildren(next);box.hidden=false;
+      tools.ok();box.replaceChildren(next);box.hidden=false;
       function tick(){
         var left=Math.max(0,Math.ceil((end-performance.now())/1000));
         status.textContent=left?'Tablet '+(r.slot||1)+' - Scan to clock in or out - '+left+'s':'Refreshing...';
@@ -1180,6 +1142,7 @@ function stationPage(key){
     }catch(e){
       if(stopped)return;
       if(e.message.includes('Station disabled')){
+        tools.stop();
         clear();
         if(localStorage.getItem('receptionKey')===key)localStorage.removeItem('receptionKey');
         status.textContent='Display disabled. Sign in to set up reception again.';
@@ -1509,7 +1472,7 @@ async function confirmEmployeeRemoval(target,reload,note){
         var cleared=await Promise.all(local.map(p=>dbDelete('punches',p.id)));
         staffList=staffList.filter(n=>key(n)!==key(target.name));
         serverPunches=serverPunches.filter(p=>!matches(p));
-        dashboardRequest++;displayedDate='';
+        dashboardRequest++;displayedDate='';reportState=null;currentSnapshot=null;snapshotSeq++;localStorage.removeItem('schoolEmergency');pullToday();
         $('dashRows').replaceChildren();
         $('shiftRows').replaceChildren();
         renderKiosk();
@@ -1527,7 +1490,7 @@ async function confirmEmployeeRemoval(target,reload,note){
 }
 
 var directoryView={query:'',filter:'all',top:0,page:0};
-async function manageEmployees(){var originY=window.scrollY;var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><button class="btn btn-filled" id="manualImport">Import staff manually</button><button class="btn btn-tonal" id="importRegister">Import from linked register</button><button class="btn btn-tonal" id="selectedPins" disabled>Print selected PINs</button><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><select id="empFilter" aria-label="Filter staff"><option value="all">All employees</option><option value="active">Active accounts</option><option value="archived">Archived accounts</option><option value="register">Register only</option></select><div class="directory-head"><p id="empCount" role="status">Loading employees...</p><button id="empReset" class="btn btn-tonal" hidden>Clear</button></div><div id="empList"></div></section><section class="employee-editor"><button class="btn btn-tonal" id="empBack">Back to directory</button><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div><button class="btn btn-danger" id="empDelete" hidden>Delete permanently</button></section></div>' ;var id='',staff=[],note=$('empNote');
+async function manageEmployees(){var originY=window.scrollY;var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><button class="btn btn-filled" id="manualImport">Import staff manually</button><button class="btn btn-tonal" id="importRegister">Import from linked register</button><button class="btn btn-tonal" id="selectedPins" disabled>Print selected PINs</button><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><select id="empFilter" aria-label="Filter staff"><option value="all">All employees</option><option value="active">Active accounts</option><option value="archived">Archived accounts</option><option value="register">Register only</option></select><div class="directory-head"><p id="empCount" role="status">Loading employees...</p><button id="empReset" class="btn btn-tonal" hidden>Clear</button></div><div id="empList"></div></section><section class="employee-editor"><button class="btn btn-tonal" id="empBack">Back to directory</button><button class="btn btn-tonal" id="empProfile" hidden>Profile &amp; shifts</button><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div><button class="btn btn-danger" id="empDelete" hidden>Delete permanently</button></section></div>' ;var id='',staff=[],note=$('empNote');
  window.scrollTo(0,0);
  var list=$('empList'),search=$('empSearch'),filterBox=$('empFilter'),editor=panel.querySelector('.employee-editor');
  var selected='',lastIndex=0,loaded=false;
@@ -1578,7 +1541,7 @@ async function manageEmployees(){var originY=window.scrollY;var panel=document.c
      note.textContent='';
    },note):null;
  }
- function edit(e){highlight(e?rowKey(e):'');selectRemoval(e);$('staffProfile').textContent=profile(e);id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
+ function edit(e){$('empProfile').hidden=!e;$('empProfile').onclick=e?()=>showProfile(e.id,todayKey(),async()=>{await load();edit(staff.find(x=>x.id===e.id)||null);}):null;highlight(e?rowKey(e):'');selectRemoval(e);$('staffProfile').textContent=profile(e);id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
  function updateCount(count){
    $('empCount').textContent=count+' of '+(staff.length+unmatched.length)+' entries | '+staff.length+' accounts, '+unmatched.length+' register only';
    $('empReset').hidden=!search.value&&filterBox.value==='all';

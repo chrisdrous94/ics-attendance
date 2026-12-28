@@ -98,6 +98,11 @@ function doPost(e) {
         break;
       case 'employeePunch': out = employeePunch(p[0],p[1],p[2],p[3],p[4]); break;
       case 'verifyPin':       out = { ok: adminOK(p[0]) };           break;
+      case 'employeeProfile': requireAdmin(p[0]); out=employeeProfile(p[1],p[2]); break;
+      case 'changeShift': requireAdmin(p[0]); out=changeShift(p[1]); break;
+      case 'editImportedHours': requireAdmin(p[0]); out=editImportedHours(p[1]); break;
+      case 'correctPunch': requireAdmin(p[0]); out=v7Mutation(function(){return correctPunch(p[1]);}); break;
+      case 'removePunch': requireAdmin(p[0]); out=v7Mutation(function(){return deletePunch(p[0],checkedPunch(p[1]).row);}); break;
       case 'getDashboard':    out = getDashboard(p[0], p[1], p[2]);             break;
       case 'updatePunchTime': requireAdmin(p[0]); out = v7Mutation(function(){return updatePunchTime(p[0], p[1], p[2]);});    break;
       case 'deletePunch':     requireAdmin(p[0]); out = v7Mutation(function(){return deletePunch(p[0], p[1]);});              break;
@@ -202,20 +207,188 @@ function readAll(sheet) {
   return sheet.getRange(2, 1, last - 1, 7).getValues();
 }
 
-function getPunchesByDate(dateStr) {
+function getPunchesByDate(dateStr,history) {
   var sheet  = getSheet();
   var target = normDate(dateStr) || dateKey(new Date());
   var out = [];
+  var week=new Map();
+  if(history){
+    var end=validSchoolDate(target);
+    for(var i=6;i>=0;i--)week.set(new Date(end.getTime()-i*86400000).toISOString().slice(0,10),[]);
+  }
   readAll(sheet).forEach(function (row, i) {
     var name = String(row[3] || '').trim();
     if (!name) return;
-    if (normDate(row[1]) !== target) return;
-    out.push(punchFromRow(row, i + 2));
+    var date=normDate(row[1]);
+    if(date!==target&&!week.has(date))return;
+    var event=punchFromRow(row,i+2);
+    if(date===target)out.push(event);
+    if(week.has(date))week.get(date).push(event);
   });
-  return { ok: true, date: target, punches: out };
+  var result={ok:true,date:target,punches:out,asOf:Date.now()};
+  if(history)result.week=week;
+  return result;
 }
 
 // Evaluate the current Staff sheet against a selected school day, without changing punches.
+// Roster overrides are separate from imported hours. Date overrides precede weekly rules.
+function validSchoolDate(value){
+  if(typeof value!=='string'||!/^\d{4}-\d\d-\d\d$/.test(value))throw Error('Choose a date.');
+  var d=new Date(value+'T12:00:00Z');
+  if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==value)throw Error('Invalid date.');
+  return d;
+}
+function shiftMap(){
+  var sheet=getSpreadsheet().getSheetByName('ShiftOverrides'),map=new Map();
+  if(sheet&&sheet.getLastRow()>1)sheet.getRange(2,1,sheet.getLastRow()-1,4).getValues().forEach((r,i)=>{
+    if(r[0])map.set(r[0]+'|'+r[1],{row:i+2,hours:String(r[2]),version:String(r[3])});
+  });
+  return map;
+}
+function shiftOn(person,date,map){
+  var prefix=person.id+'|',day=validSchoolDate(date).getUTCDay();
+  var once=map.get(prefix+'date:'+date),weekly=map.get(prefix+'day:'+day);
+  var rule=once||weekly;
+  return Object.assign({},person,{hours:rule?rule.hours:person.hours,override:!!rule,
+    origin:once?'Date':weekly?'Weekly':'Register'});
+}
+function validClock(t){return typeof t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t);}
+function changeShift(v){
+  var day=validSchoolDate(v.date).getUTCDay();
+  if(!['weekly','date'].includes(v.scope))throw Error('Choose a shift type.');
+  var lock=LockService.getScriptLock();lock.waitLock(15000);
+  try{
+    if(!employeesRaw().some(e=>e.id===v.id))throw Error('Employee no longer available.');
+    var key=v.scope==='date'?'date:'+v.date:'day:'+day;
+    var old=shiftMap().get(v.id+'|'+key);
+    if((old?old.version:'')!==v.version)throw Error('Schedule changed. Reopen this profile.');
+    var ss=getSpreadsheet(),sh=ss.getSheetByName('ShiftOverrides');
+    if(v.mode==='reset'){
+      if(old)sh.deleteRow(old.row);
+    }else{
+      var hours='Off';
+      if(v.mode!=='off'){
+        if(v.mode!=='work'||!Array.isArray(v.shifts)||!v.shifts.length||v.shifts.length>4)throw Error('Choose one to four shifts.');
+        var last='';
+        hours=v.shifts.map(pair=>{
+          if(!Array.isArray(pair)||!validClock(pair[0])||!validClock(pair[1])||pair[1]<=pair[0]||pair[0]<last)
+            throw Error('Enter same-day shifts in time order without overlap.');
+          last=pair[1];return pair.join('-');
+        }).join('\n');
+      }
+      if(!sh){sh=ss.insertSheet('ShiftOverrides');sh.appendRow(['Employee ID','Rule','Hours','Revision']);}
+      sh.getRange(old?old.row:sh.getLastRow()+1,1,1,4).setValues([[v.id,key,hours,Utilities.getUuid()]]);
+    }
+    SpreadsheetApp.flush();return {ok:true};
+  }finally{lock.releaseLock();}
+}
+function pairedMinutes(events){
+  var inAt=null,total=0;
+  events.forEach(p=>{
+    var m=Number(p.time.slice(0,2))*60+Number(p.time.slice(3,5));
+    if(p.action==='In')inAt=m;
+    else if(p.action==='Out'&&inAt!==null){total+=Math.max(0,m-inAt);inAt=null;}
+  });
+  return total;
+}
+function employeeProfile(id,date){
+  validSchoolDate(date);
+  var e=staffDirectory().staff.find(s=>s.id===id);
+  if(!e)throw Error('Employee unavailable. Refresh the directory.');
+  var month=date.slice(0,7),map=shiftMap(),days=[],groups=new Map(),settings=getSettings(),now=new Date();
+  readAll(getSheet()).forEach((r,i)=>{
+    if(String(r[3]).trim()!==e.name)return;
+    var d=normDate(r[1]);
+    if(!d||d.slice(0,7)!==month)return;
+    if(!groups.has(d))groups.set(d,[]);
+    groups.get(d).push(punchFromRow(r,i+2));
+  });
+  var count=new Date(Date.UTC(+month.slice(0,4),+month.slice(5),0)).getUTCDate();
+  for(var i=1;i<=count;i++){
+    var d=month+'-'+pad(i),person=shiftOn(e,d,map);
+    var punches=(groups.get(d)||[]).sort((a,b)=>a.time.localeCompare(b.time)||a.row-b.row);
+    var row=monitorDay({date:d,punches:punches,settings:settings},[person],now).rows[0];
+    days.push({date:d,hours:person.hours,origin:person.origin,minutes:pairedMinutes(punches),
+      events:punches,notes:row?row.notes:[e.active?'Off':'Archived'],
+      late:!!(row&&row.late),missing:!!(row&&row.missingOut)});
+  }
+  var rules={};
+  map.forEach((value,k)=>{if(k.startsWith(e.id+'|'))rules[k.slice(e.id.length+1)]={hours:value.hours,version:value.version};});
+  return {ok:true,employee:e,days:days,rules:rules};
+}
+function editImportedHours(v){
+  var lock=LockService.getScriptLock();lock.waitLock(15000);
+  try{
+    var e=employeesRaw().find(x=>x.id===v.id);
+    if(!e)throw Error('Employee unavailable.');
+    function key(n){return String(n).trim().replace(/\s+/g,' ').toLowerCase();}
+    var text=String(v.hours||'').trim();
+    if(!text||text.length>2000||/^[=+@-]/.test(text))throw Error('Enter working hours.');
+    var sh=getStaffSheet(),data=sh.getDataRange().getDisplayValues();
+    var matches=data.map((r,i)=>({r:r,i:i})).filter(x=>x.i&&key(x.r[0])===key(e.name));
+    if(matches.length>1)throw Error('Duplicate Staff names. Check the register.');
+    var old=matches[0];
+    if((old&&old.r[2]||'')!==v.previous)throw Error('Hours changed. Reopen this profile.');
+    if(old){
+      var cell=sh.getRange(old.i+1,3);
+      if(cell.getFormula())throw Error('Working hours are controlled by a formula.');
+      cell.setNumberFormat('@').setValue(text).setWrap(true);
+    }else sh.appendRow([e.name,'',text]);
+    SpreadsheetApp.flush();return {ok:true};
+  }finally{lock.releaseLock();}
+}
+function checkedPunch(expected){
+  if(!expected||!Number.isInteger(expected.row)||expected.row<2||expected.row>getSheet().getLastRow())throw Error('Refresh the attendance log.');
+  var p=punchFromRow(getSheet().getRange(expected.row,1,1,8).getValues()[0],expected.row);
+  if(!p.name||['name','action','date','time','timestamp'].some(k=>p[k]!==expected[k]))throw Error('Punch changed. Refresh and retry.');
+  return p;
+}
+function correctPunch(v){
+  validSchoolDate(v.date);
+  var now=new Date(),today=dateKey(now);
+  if(!validClock(v.time)||v.date>today||(v.date===today&&v.time>timeKey(now).slice(0,5)))throw Error('Enter a valid time that is not in the future.');
+  var old=v.previous?checkedPunch(v.previous):null;
+  var name=old?old.name:(employeesRaw().find(e=>e.id===v.id)||{}).name;
+  var action=old?old.action:v.action;
+  if(!name||!['In','Out'].includes(action))throw Error('Choose an arrival or departure.');
+  var sheet=getSheet(),events=getPunchesByDate(v.date).punches.filter(p=>p.name===name&&(!old||p.row!==old.row));
+  if(events.some(p=>p.time.slice(0,5)===v.time&&p.action===action))throw Error('This punch is already recorded.');
+  if(!old){
+    events.sort((a,b)=>a.time.localeCompare(b.time)||a.row-b.row);
+    var prior=events.filter(p=>p.time.slice(0,5)<=v.time).pop();
+    var next=events.find(p=>p.time.slice(0,5)>v.time);
+    if((prior&&prior.action===action)||(next&&next.action===action))throw Error('Check the existing punches. This would repeat the same action.');
+  }
+  var seconds=v.seconds&&/^\d\d$/.test(v.seconds)&&+v.seconds<60?v.seconds:'00';
+  var time=v.time+':'+seconds;
+  var stamp=Utilities.parseDate(v.date+' '+time,'Asia/Nicosia','yyyy-MM-dd HH:mm:ss');
+  if(dateKey(stamp)!==v.date||timeKey(stamp)!==time)throw Error('That local time is invalid.');
+  var row=old?old.row:sheet.getLastRow()+1;
+  if(old){
+    sheet.getRange(row,1,1,2).setValues([[stamp,v.date]]);
+    sheet.getRange(row,6).setNumberFormat('@').setValue(time);
+  }else sheet.appendRow([stamp,v.date,'ADMIN',name,action,time,'',Utilities.getUuid()]);
+  SpreadsheetApp.flush();
+  return {ok:true,punch:punchFromRow(sheet.getRange(row,1,1,8).getValues()[0],row)};
+}
+function opsReport(res){
+  var people=staffDirectory().staff,map=shiftMap(),now=new Date();
+  res.monitor=monitorDay(res,people.map(e=>shiftOn(e,res.date,map)),now);
+  res.directory=people.filter(e=>e.active).map(e=>({id:e.id,name:e.name,department:e.department,position:e.position}));
+  res.trend=[];res.previousMisses=[];
+  res.week.forEach((punches,date)=>{
+    var arrivals=new Set(punches.filter(p=>p.action==='In').map(p=>p.name));
+    res.trend.push({date:date,count:arrivals.size});
+    if(date>=res.date||date>=dateKey(now)||!arrivals.size)return;
+    var prior=monitorDay({punches:punches,date:date,settings:res.settings},
+      people.filter(e=>arrivals.has(e.name)).map(e=>shiftOn(e,date,map)),now);
+    prior.rows.filter(r=>r.missingOut).forEach(r=>res.previousMisses.push({date:date,id:r.id,name:r.name}));
+  });
+  delete res.week;
+  res.asOf=now.getTime();
+  return res;
+}
+
 function scheduleFor(hours,day,settings){
   var raw=String(hours||'').trim();
   if(!raw) return {fallback:true,shifts:[[settings.lateTime,settings.earlyTime]]};
@@ -251,15 +424,17 @@ function monitorDay(res,people,now){
   });
   people.filter(e=>e.active).forEach(e=>{
     var punches=(grouped.get(e.name)||[]).slice().sort((a,b)=>a.time.localeCompare(b.time)||a.row-b.row);
-    var plan=scheduleFor(e.hours,day,res.settings);
-    var result={name:e.name,hours:e.hours||'',notes:[],arrival:'',departure:''};
+    var plan=e.override&&e.hours==='Off'?{off:true}:scheduleFor(e.hours,e.override?1:day,res.settings);
+    var result={id:e.id,department:e.department,origin:e.origin,name:e.name,hours:e.hours||'',notes:[],arrival:'',departure:''};
     var first=punches.find(p=>p.action==='In'),last=punches[punches.length-1];
     if(first)result.arrival=first.time.slice(0,5);
     if(last&&last.action==='Out')result.departure=last.time.slice(0,5);
+    result.present=!!last&&last.action==='In';
     if(plan.off&&!punches.length)return;
     rows.push(result);
     if(plan.review||plan.off){
-      review++;
+      review++;result.review=true;
+      if(result.present&&res.date<today){result.missingOut=true;result.issue=true;missing++;result.notes.push('Missing out');}
       result.notes.push(plan.off?'Unscheduled punches':'Review shift options');
       return;
     }
@@ -272,7 +447,7 @@ function monitorDay(res,people,now){
       var list=punches.filter(p=>minutes(p.time)>=from&&minutes(p.time)<to);
       var entry=list.find(p=>p.action==='In'),exit=list[list.length-1];
       if(!entry){
-        if(exit||(!plan.fallback&&clock>start)){result.notes.push(prefix+'Missing in');missed=true;}
+        if(exit||(!plan.fallback&&clock>start)){result.notes.push(prefix+'Missing in');result.missingIn=true;missed=true;}
         else if(!plan.fallback)result.notes.push(prefix+'Not due');
         return;
       }
@@ -283,7 +458,7 @@ function monitorDay(res,people,now){
         result.notes.push(prefix+flags[entry.row]);
       }
       if(exit.action==='In'){
-        if(clock>end){result.notes.push(prefix+'Missing out');missed=true;}
+        if(clock>=end){result.notes.push(prefix+'Missing out');missed=true;result.missingOut=true;}
         return;
       }
       var diff=minutes(exit.time)-minutes(end);
@@ -294,9 +469,13 @@ function monitorDay(res,people,now){
       }else if(diff<0)result.notes.push(prefix+'Out before end - pending');
       else if(diff>0)result.notes.push(prefix+diff+' min past end');
     });
+    if(!result.missingOut&&punches.some((p,i)=>p.action==='In'&&punches[i+1]?.action==='In')){
+      result.missingOut=true;missed=true;result.notes.push('Unpaired arrival');
+    }
     if(wasLate)late++;
     if(leftEarly)early++;
     if(missed)missing++;
+    result.late=wasLate;result.early=leftEarly;result.missing=missed;
     result.issue=wasLate||leftEarly||missed;
     if(!result.notes.length)result.notes.push(!last?'No punches':last.action==='In'?'On site':'On time');
   });
@@ -306,10 +485,11 @@ function monitorDay(res,people,now){
 
 function getDashboard(pin, dateStr, monitor) {
   if (!adminOK(pin)) return { ok: false, error: 'Invalid PIN' };
-  var res = getPunchesByDate(dateStr);
+  var res = getPunchesByDate(dateStr,monitor===true);
   res.settings = getSettings();
   res.staff = getKioskData().staff;
-  if(monitor===true)res.monitor=monitorDay(res,staffDirectory().staff,new Date());
+  if(monitor===true)opsReport(res);
+  else {res.asOf=Date.now();res.directory=employees().filter(e=>e.active).map(e=>({id:e.id,name:e.name,department:e.department}));}
   res.site = schoolSite();
   return res;
 }
@@ -413,7 +593,8 @@ function tabletSettings(key,action,slot,version){
     var hashes=tabletProperties.map(p=>props.getProperty(p));
     var current=key?hashes.indexOf(sign('station:'+key))+1:0;
     var revision=sign('tablets:'+JSON.stringify(hashes));
-    if(action==='list')return {ok:true,current:current,paired:hashes.map(Boolean),version:revision};
+    if(action==='list')return {ok:true,current:current,paired:hashes.map(Boolean),version:revision,
+      seen:hashes.map(h=>h?Number(CacheService.getScriptCache().get('seen:'+h))||null:null)};
     if(version!==revision)throw Error('Tablet settings changed. Close and reopen QR tablets.');
     if(slot!==1&&slot!==2)throw Error('Select tablet 1 or 2.');
     var property=tabletProperties[slot-1];
@@ -432,6 +613,7 @@ function stationCode(key,station){
   var props=PropertiesService.getScriptProperties(),hash=sign('station:'+key);
   var slot=tabletProperties.findIndex(p=>props.getProperty(p)===hash)+1;
   if(!slot)throw Error('Station disabled');
+  try{CacheService.getScriptCache().put('seen:'+hash,String(Date.now()),21600);}catch(e){/* Health reporting must not stop QR rotation. */}
   var now=Date.now(),expires=now+30000,payload=(slot===1?'reception':'reception2')+'.'+expires;
   return {ok:true,slot:slot,token:payload+'.'+sign(payload),expires:expires,now:now};
 }
@@ -674,7 +856,11 @@ function removeEmployee(target,confirmation){
       clear(credentials,codes,'C');
       clear(log,events,'H');
       clear(staff,profiles,'C');
-      if(employee)empSheet().deleteRow(employee.row);
+      if(employee){
+        var overrides=ss.getSheetByName('ShiftOverrides');
+        clear(overrides,matching(overrides,4,r=>r[0]===employee.id),'D');
+        empSheet().deleteRow(employee.row);
+      }
       SpreadsheetApp.flush();
     }finally{cache.remove('v7-roster');}
     // Leave the index dirty so the next state lookup rebuilds it from the journal.
