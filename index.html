@@ -358,6 +358,18 @@ button:active{transform:scale(.98)}
 .btn.liquid.finished::before{animation:none}
 .btn.liquid.finished::after{content:"";position:absolute;inset:0;margin:auto;width:10px;height:20px;border:solid white;border-width:0 3px 3px 0;transform:translateY(-3px) rotate(45deg);animation:confirmPunch .24s ease-out}
 @media(prefers-reduced-motion:reduce){.btn.liquid,.btn.liquid::before,.btn.liquid::after{animation:none!important;transition:none}}
+</style><style>
+#empList{overflow-anchor:none}
+#empList button[aria-current=true]{box-shadow:inset 0 0 0 2px var(--primary);background:var(--secondary-container)}
+#empList button:focus-visible{outline:2px solid var(--primary);outline-offset:-3px}
+#empNote:empty{display:none}
+#empNote{margin:0}
+#empBack{display:none}
+#empReset{margin:0;min-height:36px}
+#empReset[hidden]{display:none}
+.employee-editor{scroll-margin:12px}
+@media(max-width:799px){#empBack{display:inline-flex;margin:0 0 12px}.management-panel #empList{max-height:52dvh}}
+@media(min-width:800px) and (min-height:760px){.employee-editor{position:sticky;top:12px}}
 </style></head>
 <body>
 <div class="app" style="display:none">
@@ -794,16 +806,29 @@ function ensurePin(reason){
 }
 
 // ---------- dashboard ----------
-var dashboardRequest=0;
+var dashboardRequest=0,displayedDate='';
 function loadDashboard(){
   var request=++dashboardRequest;
-  $('shiftRows').replaceChildren();
-  $('shiftSummary').textContent='Loading shift report...';
-  ['stPresent','stOut','stLate','stTotal'].forEach(id=>$(id).textContent='-');
-  var date = $('dashDate').value || todayKey();
-  $('dashRows').innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--on-surface-var);padding:34px">Loading…</td></tr>';
+  var date=$('dashDate').value||todayKey();
+  var refreshing=displayedDate===date;
+  var refreshButton=$('dashRefresh');
+  refreshButton.disabled=true;
+  refreshButton.textContent='Refreshing...';
+  if(!refreshing){
+    displayedDate='';
+    $('shiftRows').replaceChildren();
+    $('shiftSummary').textContent='Loading shift report...';
+    ['stPresent','stOut','stLate','stTotal'].forEach(id=>$(id).textContent='-');
+    $('dashRows').innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--on-surface-var);padding:34px">Loading…</td></tr>';
+  }
   api('getDashboard',[adminPin,date,true]).then(function(res){
     if(request!==dashboardRequest)return;
+    refreshButton.disabled=false;
+    refreshButton.textContent='Refresh';
+    if(refreshing&&(!res||!res.ok)){
+      snack('Refresh failed. Showing the previous report.','bad');
+      return;
+    }
     $('shiftSummary').textContent='Shift report unavailable. Check the Apps Script deployment.';
     if(!res || !res.ok){
       var msg = res && res.error ? res.error : 'Could not reach Apps Script';
@@ -812,6 +837,7 @@ function loadDashboard(){
       return;
     }
     if(res.settings) applySettings(res.settings);
+    displayedDate=date;
     var punches = res.punches || [];
     var staff = res.staff || staffList;
 
@@ -1191,7 +1217,8 @@ async function employeePage(){
     grant=r.grant;
     if(r.name){show(r);}else if(session){localStorage.removeItem('ican_pin_session_v52');session='';login();}}catch(e){error(e);c.innerHTML='<button class="quick-primary" id="retryQuick">Retry connection</button>';$('retryQuick').onclick=start;}}start();
 }
-function previewPins(slips,panel){
+function previewPins(slips,panel,refresh){
+  var previousY=window.scrollY,previousList=$('empList').scrollTop;
   var preview=document.createElement('main');
   preview.className='pin-preview';
   preview.innerHTML='<h1>Staff PIN slips</h1><p role="status"></p><div class="slip-actions"><button class="btn btn-filled" id="printPins">Print slips</button><button class="btn btn-tonal" id="closePins">Close and clear</button></div>';
@@ -1223,7 +1250,7 @@ function previewPins(slips,panel){
     preview.remove();
     document.body.classList.remove('print-pins');
     panel.style.display='';
-    $('issuePins').focus();
+    refresh(true);$('empList').scrollTop=previousList;window.scrollTo(0,previousY);$('issuePins').focus({preventScroll:true});
   };
 }
 function registerColumns(text){
@@ -1390,13 +1417,13 @@ async function confirmEmployeeRemoval(target,reload,note){
         var cleared=await Promise.all(local.map(p=>dbDelete('punches',p.id)));
         staffList=staffList.filter(n=>key(n)!==key(target.name));
         serverPunches=serverPunches.filter(p=>!matches(p));
-        dashboardRequest++;
+        dashboardRequest++;displayedDate='';
         $('dashRows').replaceChildren();
         $('shiftRows').replaceChildren();
         renderKiosk();
         await checked;
         box.close();
-        note.textContent=cleared.every(Boolean)?'Deleted '+target.name+'.':'Deleted from server. Check local storage for remaining punches.';
+        snack(cleared.every(Boolean)?'Deleted '+target.name+'.':'Check local storage for remaining punches.',cleared.every(Boolean)?'good':'bad');
         await reload();
       }catch(e){
         progress.reset();remove.disabled=true;
@@ -1407,7 +1434,33 @@ async function confirmEmployeeRemoval(target,reload,note){
   }catch(e){status.textContent=e.message;}
 }
 
-async function manageEmployees(){var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><button class="btn btn-filled" id="manualImport">Import staff manually</button><button class="btn btn-tonal" id="importRegister">Import from linked register</button><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><select id="empFilter" aria-label="Filter staff"><option value="all">All employees</option><option value="active">Active accounts</option><option value="archived">Archived accounts</option><option value="register">Register only</option></select><p id="empCount" role="status"></p><div id="empList"></div></section><section class="employee-editor"><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div><button class="btn btn-danger" id="empDelete" hidden>Delete permanently</button></section></div>' ;var id='',staff=[],note=$('empNote');$('empExit').onclick=()=>{panel.remove();document.querySelector('.app').style.display='';};function profile(e){
+var directoryView={query:'',filter:'all',top:0,page:0};
+async function manageEmployees(){var originY=window.scrollY;var panel=document.createElement('section');panel.className='v5panel management-panel';document.querySelector('.app').style.display='none';document.body.append(panel);panel.innerHTML='<div class="management-heading"><div><h1>Employees</h1><p>Manage staff access and PINs</p></div><button class="btn btn-tonal" id="empExit">Back</button></div><div class="pin-tools"><button class="btn btn-filled" id="manualImport">Import staff manually</button><button class="btn btn-tonal" id="importRegister">Import from linked register</button><select id="pinGroup" aria-label="Employees to receive new PINs"><option value="missing">Active staff without a PIN</option><option value="all">All active staff (replace PINs)</option></select><button class="btn btn-tonal" id="issuePins" disabled>Create &amp; print PINs</button></div><p id="empNote" role="status"></p><div class="management-grid"><section class="directory"><div class="directory-head"><h2>Staff directory</h2><button class="btn btn-filled" id="empNew">+ Add</button></div><input id="empSearch" type="search" placeholder="Search name, position or department" aria-label="Search staff"><select id="empFilter" aria-label="Filter staff"><option value="all">All employees</option><option value="active">Active accounts</option><option value="archived">Archived accounts</option><option value="register">Register only</option></select><div class="directory-head"><p id="empCount" role="status">Loading employees...</p><button id="empReset" class="btn btn-tonal" hidden>Clear</button></div><div id="empList"></div></section><section class="employee-editor"><button class="btn btn-tonal" id="empBack">Back to directory</button><h2 id="empHeading">Add employee</h2><p id="staffProfile"></p><label>Name<input id="editName" autocomplete="off"></label><label>Department<input id="editDept"></label><label>Unique four-digit PIN<input id="editPin" type="password" inputmode="numeric" maxlength="4" placeholder="Leave blank to keep existing"></label><label class="active-toggle"><input id="editActive" type="checkbox" checked> Active employee</label><button class="btn btn-filled" id="empSave">Save employee</button><div class="editor-secondary"><button class="btn btn-tonal" id="empRevoke">Revoke sessions</button><button class="btn btn-danger" id="empArchive">Archive employee</button></div><button class="btn btn-danger" id="empDelete" hidden>Delete permanently</button></section></div>' ;var id='',staff=[],note=$('empNote');
+ window.scrollTo(0,0);
+ var list=$('empList'),search=$('empSearch'),filterBox=$('empFilter'),editor=panel.querySelector('.employee-editor');
+ var selected='',lastIndex=0,loaded=false;
+ search.value=directoryView.query;
+ filterBox.value=directoryView.filter;
+ $('empExit').onclick=()=>{
+   directoryView={query:search.value,filter:filterBox.value,top:list.scrollTop,page:window.scrollY};
+   panel.remove();document.querySelector('.app').style.display='';window.scrollTo(0,originY);
+ };
+ function rowKey(e){return e.id?'id:'+e.id:'name:'+e.name;}
+ function highlight(key){
+   selected=key;
+   var old=list.querySelector('[aria-current]');
+   if(old)old.removeAttribute('aria-current');
+   var row=Array.from(list.children).find(b=>b.dataset.key===key);
+   if(row)row.setAttribute('aria-current','true');
+ }
+ function returnToList(){
+   var next=list.querySelector('[aria-current]')||list.children[Math.min(lastIndex,list.children.length-1)]||search;
+   next.focus({preventScroll:true});
+   if(innerWidth<800)list.scrollIntoView({block:'center'});
+ }
+ $('empBack').onclick=returnToList;
+ $('empReset').onclick=()=>{search.value='';filterBox.value='all';render(true);search.focus({preventScroll:true});};
+ function profile(e){
    if(!e)return '';
    var roles=(e.position||'').split('\n'),hours=(e.hours||'').split('\n');
    return roles.map((role,i)=>[role,hours[i]].filter(Boolean).join(' - ')).join('\n');
@@ -1415,43 +1468,76 @@ async function manageEmployees(){var panel=document.createElement('section');pan
  var unmatched=[];
  $('manualImport').onclick=()=>manualRegister(load,note);
  $('importRegister').onclick=()=>openRegisterImport(load,note);
- $('empFilter').onchange=render;
+ filterBox.onchange=()=>render(true);
  function selectRemoval(e){
    var button=$('empDelete');
    button.hidden=!e;
    button.style.display=e?'':'none';
-   button.onclick=e?()=>confirmEmployeeRemoval({id:e.id||'',name:e.name},async()=>{edit(null);await load();},note):null;
+   button.onclick=e?()=>confirmEmployeeRemoval({id:e.id||'',name:e.name},async()=>{
+     // The server already confirmed deletion. Keep all other row nodes in place.
+     staff=staff.filter(x=>rowKey(x)!==rowKey(e));
+     unmatched=unmatched.filter(x=>rowKey(x)!==rowKey(e));
+     var row=Array.from(list.children).find(b=>b.dataset.key===rowKey(e));
+     if(row){lastIndex=Array.from(list.children).indexOf(row);row.remove();}
+     edit(null);
+     updateCount(list.children.length);
+     if(!list.children.length)list.textContent='No matching employees.';
+     returnToList();
+     note.textContent='';
+   },note):null;
  }
- function edit(e){selectRemoval(e);$('staffProfile').textContent=profile(e);id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
- function render(){
+ function edit(e){highlight(e?rowKey(e):'');selectRemoval(e);$('staffProfile').textContent=profile(e);id=e?e.id:'';$('empArchive').disabled=!e;$('empRevoke').disabled=!e;$('empHeading').textContent=e?'Edit employee':'Add employee';$('editName').value=e?e.name:'';$('editDept').value=e?e.department:'';$('editPin').value='';$('editActive').checked=e?e.active:true;}
+ function updateCount(count){
+   $('empCount').textContent=count+' of '+(staff.length+unmatched.length)+' entries | '+staff.length+' accounts, '+unmatched.length+' register only';
+   $('empReset').hidden=!search.value&&filterBox.value==='all';
+ }
+ function render(reset=false){
    var list=$('empList'),filter=$('empFilter').value,q=$('empSearch').value.trim().toLowerCase();
    var all=staff.concat(unmatched).sort((a,b)=>a.name.localeCompare(b.name));
    var visible=all.filter(e=>{
      var kind=!e.id?'register':e.active?'active':'archived';
      return (filter==='all'||filter===kind)&&[e.name,e.department,profile(e)].join(' ').toLowerCase().includes(q);
    });
-   $('empCount').textContent=visible.length+' of '+all.length+' entries | '+staff.length+' accounts, '+unmatched.length+' register only';
-   list.replaceChildren();
+   updateCount(visible.length);
+   var top=reset?0:loaded?list.scrollTop:directoryView.top;
+   var edge=list.getBoundingClientRect().top;
+   var anchor=!reset&&loaded&&Array.from(list.children).find(b=>b.getBoundingClientRect().bottom>edge);
+   var offset=anchor?anchor.getBoundingClientRect().top-edge:0;
+   var rows=document.createDocumentFragment();
    visible.forEach(e=>{
      var b=document.createElement('button');
+     b.dataset.key=rowKey(e);
+     if(selected===b.dataset.key)b.setAttribute('aria-current','true');
      b.className='btn btn-tonal';
      var label=!e.id?'Register only':e.active?'Active':'Archived';
      b.innerHTML='<span class="directory-avatar">'+esc(initials(e.name))+'</span><span class="directory-text"><strong>'+esc(e.name)+'</strong><small>'+esc(e.department||'')+(e.id?(e.hasPin?' PIN set':' No PIN'):'')+'</small><small class="staff-hours">'+esc(profile(e))+'</small></span><span class="directory-status">'+label+'</span>';
      b.onclick=()=>{
-       edit(e.id?e:null);
+       lastIndex=Array.from(list.children).indexOf(b);edit(e.id?e:null);highlight(rowKey(e));
        if(!e.id)selectRemoval(e);
        if(!e.id){
          $('editName').value=e.name;
          $('staffProfile').textContent=profile(e)+'\nCheck for a different spelling before creating an account.';
        }
-       document.querySelector('.employee-editor').scrollIntoView({block:'nearest'});
+       if(innerWidth<800)editor.scrollIntoView({block:'start'});
      };
-     list.append(b);
+     rows.append(b);
    });
+   list.replaceChildren(rows);
    if(!visible.length)list.textContent='No matching employees.';
-   list.scrollTop=0;
+   list.scrollTop=top;
+   if(anchor){
+     var restored=Array.from(list.children).find(b=>b.dataset.key===anchor.dataset.key);
+     if(restored)list.scrollTop+=restored.getBoundingClientRect().top-list.getBoundingClientRect().top-offset;
+   }
+   if(!loaded&&directoryView.top&&innerWidth<800)list.scrollIntoView({block:'center'});
+   else if(!loaded&&directoryView.page)window.scrollTo(0,directoryView.page);
+   loaded=true;
  }
- async function load(){try{var directory=await callV5('listEmployees',[adminPin]);staff=directory.staff;unmatched=directory.unmatched||[];render();$('issuePins').disabled=false;}catch(e){note.textContent=e.message;}}
+ async function load(){try{var directory=await callV5('listEmployees',[adminPin]);if(!panel.isConnected)return;
+   staff=directory.staff;unmatched=directory.unmatched||[];
+   staffList=staff.filter(e=>e.active).map(e=>e.name).sort((a,b)=>a.localeCompare(b));
+   if(!document.body.classList.contains('print-pins'))render();
+   renderKiosk();$('issuePins').disabled=false;}catch(e){note.textContent=e.message;}}
  async function save(revoke,archive){
    if(panel.inert||((revoke||archive)&&!id))return;
    var button=$(archive?'empArchive':revoke?'empRevoke':'empSave');
@@ -1464,11 +1550,15 @@ async function manageEmployees(){var panel=document.createElement('section');pan
        ? {id:id,name:current.name,department:current.department,pin:'',active:archive?false:current.active,revoke:true}
        : {id:id,name:$('editName').value,department:$('editDept').value,pin:$('editPin').value,active:$('editActive').checked,revoke:false};
      await callV5('saveEmployee',[adminPin,data]);
-     note.textContent=archive?'Employee archived.':revoke?'Sessions revoked.':'Employee saved.';
+     snack(archive?'Employee archived.':revoke?'Sessions revoked.':'Employee saved.','good');
      $('editPin').value='';
+     var previousId=id;
      await Promise.all([progress.done(),load()]);
      progress.reset();
-     edit(null);
+     edit(staff.find(e=>previousId?e.id===previousId:e.name===data.name.trim())||null);
+     panel.inert=false;
+     if(innerWidth<800)returnToList();
+     else button.focus({preventScroll:true});
    }catch(e){progress.reset();note.textContent=e.message;}
    finally{panel.inert=false;}
  }
@@ -1476,7 +1566,7 @@ async function manageEmployees(){var panel=document.createElement('section');pan
    var mode=$('pinGroup').value;
    var count=staff.filter(e=>e.active&&(mode==='all'||!e.hasPin)).length;
    if(!count){note.textContent='No active employees need a PIN in this group.';return;}
-   var warning=mode==='all'?'This replaces every active employee?s PIN and signs them out.':'Employees with a PIN will keep it.';
+   var warning=mode==='all'?'This replaces every active employee PIN and signs them out.':'Employees with a PIN will keep it.';
    if(!confirm('Issue '+count+' new PINs? '+warning+' Search filters do not apply. Print before closing the preview.'))return;
    var controls=Array.from(panel.querySelectorAll('button,input,select')).filter(el=>!el.disabled);
    controls.forEach(el=>el.disabled=true);
@@ -1484,12 +1574,13 @@ async function manageEmployees(){var panel=document.createElement('section');pan
    try{
      var result=await callV5('issuePins',[adminPin,mode]);
      if(result.slips.length){
-       previewPins(result.slips,panel);
+       previewPins(result.slips,panel,render);
        note.textContent='New PINs issued.';
        edit(null);
      }else note.textContent='No PINs needed.';
    }catch(e){note.textContent=e.message+' Check the directory before trying again.';}
    finally{controls.forEach(el=>el.disabled=false);await load();}
  };
- $('empSearch').oninput=render;$('empNew').onclick=()=>{edit(null);$('editName').focus();};$('empSave').onclick=()=>save(false,false);$('empRevoke').onclick=()=>{if(confirm('Revoke employee sessions?'))save(true,false);};$('empArchive').onclick=()=>{if(confirm('Archive employee and retain attendance history?'))save(true,true);};edit(null);await load();}
+ search.oninput=()=>render(true);
+ $('empNew').onclick=()=>{edit(null);editor.scrollIntoView({block:'nearest'});$('editName').focus({preventScroll:true});};$('empSave').onclick=()=>save(false,false);$('empRevoke').onclick=()=>{if(confirm('Revoke employee sessions?'))save(true,false);};$('empArchive').onclick=()=>{if(confirm('Archive employee and retain attendance history?'))save(true,true);};edit(null);await load();}
 </script></body></html>
